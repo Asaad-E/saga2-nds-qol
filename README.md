@@ -76,8 +76,12 @@ python scripts/verify_rom.py \
 ## Hardware & Emulator Notes
 
 - **Nintendo DSi / DSi XL / 3DS (TWiLight Menu++ / `nds-bootstrap`):**
-  - Recommended per-game setting (press `Y` on the ROM): set **ARM9 CPU Speed** to **`133 MHz (TWL)`** and keep **VRAM Mode** on **`DS mode`**.
-  - Because the game is VBlank-synced, 1x gameplay and audio stay completely normal while `133 MHz` gives ample CPU headroom for locked 2x speed even during the heaviest 3D spell effects.
+  - Recommended per-game settings (press `Y` on the ROM):
+    - **ARM9 CPU Speed:** `133 MHz (TWL)`
+    - **VRAM Mode:** `DS mode`
+    - **Card Read DMA:** `On` (or `Default`)
+    - **Async Card Read:** `Off` *(important: `Async Card Read` causes freezes when closing the camp menu / switching overlays in SaGa 2).*
+  - Because the game is VBlank-synced, 1x gameplay and audio stay completely normal while `133 MHz` gives ample CPU headroom for locked 60 FPS (2x) speed even during the heaviest 3D spell effects.
 - **Original Nintendo DS / DS Lite (Flashcard — Wood R4 / YSMenu):**
   - Fully compatible with original 4 MB Main RAM and standard ARM946E-S ITCM/cache rules.
   - At 67 MHz NTR clock, standard attacks/turns run at smooth 2x; during peak particle-heavy spells, speed may gracefully dip to ~1.3x–1.5x for those frames without audio desync or crashes.
