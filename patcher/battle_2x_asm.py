@@ -16,16 +16,23 @@ HOOK_SITES: dict[str, tuple[int, bytes, str]] = {
     'buffer_op': (0x020BD442, bytes.fromhex('051c1e48'), 'hook_buffer_op'),
 }
 
-# Surgical ARM9 patches for 4x faster menu open/close animations & screen fades:
+# Surgical ARM9 patches for faster menus, fades, and loading:
 #   - Fade::Start (0x02042c48) & Fade::StartIfDifferent (0x02042c9e):
 #       `lsls r0, r2, #0xc` (1.0x) -> `lsls r0, r2, #0xa` (4x faster smooth fade)
+#   - BlendFade::Start (0x02042e60):
+#       `lsls r0, r3, #0xc` (1.0x) -> `lsls r0, r3, #0xa` (4x faster smooth blend fade)
 #   - Sliding Menu Window Class #1 (0x020a3b7c) & Class #2 (0x020a42b0):
 #       `movs r0, #4` (4-frame slide) -> `movs r0, #1` (1-frame snappy open/close)
+#   - Async File Streaming Budget (0x0210ae38):
+#       `0x00002800` (10 KB/frame throttle!) -> `0x00080000` (512 KB/frame = 51x higher,
+#       eliminating 10-60 wasted VBlank frames + fragmented SD reads on map/menu loads!)
 FAST_MENU_PATCHES: dict[str, tuple[int, bytes, bytes]] = {
     'fade_start_4x': (0x02042C48, bytes.fromhex('1003'), bytes.fromhex('9002')),
     'fade_start_if_diff_4x': (0x02042C9E, bytes.fromhex('1003'), bytes.fromhex('9002')),
+    'blend_fade_start_4x': (0x02042E60, bytes.fromhex('1803'), bytes.fromhex('9802')),
     'menu_slide_class1_fast': (0x020A3B7C, bytes.fromhex('0420'), bytes.fromhex('0120')),
     'menu_slide_class2_fast': (0x020A42B0, bytes.fromhex('0420'), bytes.fromhex('0120')),
+    'async_load_budget_512kb': (0x0210AE38, bytes.fromhex('00280000'), bytes.fromhex('00000800')),
 }
 
 
@@ -81,6 +88,15 @@ class ThumbAsm:
 
     def subs_imm8(self, rd: int, imm8: int) -> None:
         self.emit16(0x3800 | (rd << 8) | (imm8 & 0xFF))
+
+    def adds_imm3(self, rd: int, rn: int, imm3: int) -> None:
+        self.emit16(0x1C00 | ((imm3 & 7) << 6) | (rn << 3) | rd)
+
+    def subs_imm3(self, rd: int, rn: int, imm3: int) -> None:
+        self.emit16(0x1E00 | ((imm3 & 7) << 6) | (rn << 3) | rd)
+
+    def eors(self, rd: int, rm: int) -> None:
+        self.emit16(0x4040 | (rm << 3) | rd)
 
     def lsls_imm(self, rd: int, rs: int, imm5: int) -> None:
         self.emit16(0x0000 | ((imm5 & 0x1F) << 6) | (rs << 3) | rd)
@@ -167,35 +183,39 @@ class ThumbAsm:
 
 
 def build_itcm_patch() -> tuple[int, int, bytes, dict[str, int]]:
-    """Assemble the ITCM Autoload Entry 2 binary for Hold-R Battle 2x Speed.
+    """Assemble the ITCM Autoload Entry 2 binary for Hold-R Battle 2.5x Speed.
 
     Memory layout:
       RAM  = 0x01FFDE00
       SIZE = 0x00000100 (256 bytes code + literal pool)
-      BSS  = 0x00000010 (0x01FFDF00 = g_skip_3d_draw byte, auto-zeroed at boot)
+      BSS  = 0x00000010 (auto-zeroed at boot):
+             0x01FFDF00 = g_skip_3d_draw (u8)
+             0x01FFDF01 = g_turbo_toggle (u8, alternates 2 vs 3 ticks/frame -> 2.5x avg)
     """
     a = ThumbAsm(ITCM_PATCH_BASE)
 
     # ------------------------------------------------------------------
     # 1. battle_2x_update_hook(r0 = app*)
     #    Called from ARM9 @ 0x02014650 (replaces `bl #0x01ff977c`)
+    #    When holding R in Battle: alternates 3 ticks (2 headless + 1 drawn)
+    #    and 2 ticks (1 headless + 1 drawn) per VBlank => exact 2.5x speed!
     # ------------------------------------------------------------------
     a.label('battle_2x_update_hook')
-    a.push((1 << 4) | (1 << 5), lr=True)      # push {r4, r5, lr}
-    a.mov_lo(4, 0)                            # r4 = app*
+    a.push((1 << 4) | (1 << 5) | (1 << 6), lr=True)  # push {r4, r5, r6, lr}
+    a.mov_lo(4, 0)                                   # r4 = app*
 
     # Active only in Battle scene (OV9_1, scene_id == 3)
-    a.ldr_imm(1, 4, 0x6C)                     # r1 = app->scene_id
+    a.ldr_imm(1, 4, 0x6C)                            # r1 = app->scene_id
     a.cmp_imm(1, 3)
     a.bne('normal_1x')
 
     # Check hardware R button held: REG_KEYINPUT (0x04000130) bit 8 == 0
     a.ldr_lit(1, 0x04000130)
-    a.ldrh_imm(1, 1, 0)                       # r1 = REG_KEYINPUT (active low)
+    a.ldrh_imm(1, 1, 0)                              # r1 = REG_KEYINPUT (active low)
     a.movs_imm(2, 1)
-    a.lsls_imm(2, 2, 8)                       # r2 = 0x0100 (R)
+    a.lsls_imm(2, 2, 8)                              # r2 = 0x0100 (R)
     a.tst(1, 2)
-    a.bne('normal_1x')                        # bit 8 == 1 => R not held
+    a.bne('normal_1x')                               # bit 8 == 1 => R not held
 
     # Disable if soft-reset combo (L+R+START+SELECT = 0x030C) is held
     a.ldr_lit(2, 0x030C)
@@ -204,39 +224,47 @@ def build_itcm_patch() -> tuple[int, int, bytes, dict[str, int]]:
 
     # Disable during Wireless / Multiplayer ([app + 0x130] -> 0x020a3a80() != 0)
     a.movs_imm(0, 0x13)
-    a.lsls_imm(0, 0, 4)                       # 0x130
-    a.ldr_reg(0, 4, 0)                        # r0 = app->wireless_mgr
+    a.lsls_imm(0, 0, 4)                              # 0x130
+    a.ldr_reg(0, 4, 0)                               # r0 = app->wireless_mgr
     a.cmp_imm(0, 0)
-    a.beq('do_2x')
-    a.bl_abs(0x020A3A80)                      # IsWirelessActive()
+    a.beq('do_2_5x')
+    a.bl_abs(0x020A3A80)                             # IsWirelessActive()
     a.cmp_imm(0, 0)
     a.bne('normal_1x')
 
-    a.label('do_2x')
-    # --- TICK 1: advance logic/animations/scripts with 3D polygons suppressed ---
+    a.label('do_2_5x')
+    # Compute headless tick count: toggle ^= 1; r6 = 1 + toggle (alternates 2 and 1 -> 2.5x avg)
     a.ldr_lit(5, SKIP_3D_FLAG_ADDR)
+    a.ldrb_imm(6, 5, 1)                              # r6 = g_turbo_toggle
     a.movs_imm(1, 1)
-    a.strb_imm(1, 5, 0)                       # g_skip_3d_draw = 1
+    a.eors(6, 1)                                     # toggle ^= 1
+    a.strb_imm(6, 5, 1)                              # save g_turbo_toggle
+    a.adds_imm3(6, 6, 1)                             # r6 = 2 or 1 headless ticks
+
+    a.label('headless_tick')
+    # --- HEADLESS TICK: advance logic/animations/scripts with 3D polygons suppressed ---
+    a.movs_imm(1, 1)
+    a.strb_imm(1, 5, 0)                              # g_skip_3d_draw = 1
 
     a.mov_lo(0, 4)
-    a.bl_abs(0x01FF977C)                      # Tick 1: SceneTree::UpdateAll(app*)
+    a.bl_abs(0x01FF977C)                             # Headless SceneTree::UpdateAll(app*)
 
     a.movs_imm(1, 0)
-    a.strb_imm(1, 5, 0)                       # g_skip_3d_draw = 0
+    a.strb_imm(1, 5, 0)                              # g_skip_3d_draw = 0
 
-    # Drain Tick 1's 2D OAM sprite queue so Tick 2 submits clean single-frame sprites
-    a.bl_abs(0x02067570)                      # OAM_Mgr*
+    # Drain headless tick's 2D OAM sprite queue so final tick submits clean single-frame sprites
+    a.bl_abs(0x02067570)                             # OAM_Mgr*
     a.ldr_imm(1, 0, 0)
-    a.ldr_imm(1, 1, 0x3C)                     # OAM_Mgr::PostUpdate
+    a.ldr_imm(1, 1, 0x3C)                            # OAM_Mgr::PostUpdate
     a.blx_reg(1)
 
-    # Flush any matrix commands buffered in RAM during Tick 1
-    a.bl_abs(0x020BD374)                      # NNS_G3dGeFlushBuffer()
+    # Flush any matrix commands buffered in RAM during the headless tick
+    a.bl_abs(0x020BD374)                             # NNS_G3dGeFlushBuffer()
 
     # Wait for GXSTAT busy bit (0x04000600 bit 27) to clear
     a.ldr_lit(2, 0x04000600)
     a.movs_imm(0, 2)
-    a.lsls_imm(0, 0, 0x1A)                    # 0x08000000
+    a.lsls_imm(0, 0, 0x1A)                           # 0x08000000
     a.label('wait_gx')
     a.ldr_imm(1, 2, 0)
     a.tst(1, 0)
@@ -245,26 +273,29 @@ def build_itcm_patch() -> tuple[int, int, bytes, dict[str, int]]:
     # Run per-frame 3D reset (G3X_Reset + G3X_ResetMtxStack + DISP3DCNT/ClearColor/Fog/Toon)
     # without calling Init3D (0x02022bac), which would invoke G3X_Init + NNS_G3dGlbInit
     # and wipe 3D texturing/camera/lights (causing a white screen)!
-    a.bl_abs(0x02022C2C)                      # BeginFrame3D() = (app + 0xfc)->vtable[+0x10]()
+    a.bl_abs(0x02022C2C)                             # BeginFrame3D() = (app + 0xfc)->vtable[+0x10]()
 
     # Run per-tick engine updates (deliberately skipping InputManager & SoundDriver!)
-    a.bl_abs(0x01FFA25C)                      # Deferred message queue flush
-    a.bl_abs(0x01FFB150)                      # Global 32-slot frame timer decrement
+    a.bl_abs(0x01FFA25C)                             # Deferred message queue flush
+    a.bl_abs(0x01FFB150)                             # Global 32-slot frame timer decrement
     a.mov_lo(0, 4)
-    a.bl_abs(0x02014CBC)                      # app->vtable[+0xd4]() (event/task queue)
+    a.bl_abs(0x02014CBC)                             # app->vtable[+0xd4]() (event/task queue)
 
-    # Ensure active scene still exists (in case Tick 1 exited battle)
-    a.ldr_imm(0, 4, 0x68)                     # r0 = app->active_scene
+    # Ensure active scene still exists (in case headless tick exited battle)
+    a.ldr_imm(0, 4, 0x68)                            # r0 = app->active_scene
     a.cmp_imm(0, 0)
     a.beq('done')
 
-    # --- TICK 2 (or normal 1x frame): full update + normal 3D/2D rendering ---
+    a.subs_imm3(6, 6, 1)
+    a.bne('headless_tick')
+
+    # --- FINAL RENDERED TICK (or normal 1x frame): full update + normal 3D/2D rendering ---
     a.label('normal_1x')
     a.mov_lo(0, 4)
-    a.bl_abs(0x01FF977C)                      # SceneTree::UpdateAll(app*)
+    a.bl_abs(0x01FF977C)                             # SceneTree::UpdateAll(app*)
 
     a.label('done')
-    a.pop((1 << 4) | (1 << 5), pc=True)       # pop {r4, r5, pc}
+    a.pop((1 << 4) | (1 << 5) | (1 << 6), pc=True)   # pop {r4, r5, r6, pc}
 
     # ------------------------------------------------------------------
     # 2. hook_send_dl (replaces 0x020bd3d2..0x020bd3d5 inside NNS_G3dGeSendDL)

@@ -48,7 +48,7 @@ To avoid modifying `ARM7`, `FNT`, `ICON`, or any of the 6,167 untouched NitroFS 
 | --- | --- | --- | --- | --- | --- |
 | 0 | `0x01FF8000` | `0x5DBC` | `0x44` | `0x1216A0` | Original ITCM (`0x01FF8000..0x01FFDE00`) |
 | 1 | `0x027E0000` | `0x58` | `0x4A8` | `0x12745C` | Original DTCM |
-| **2** | **`0x01FFDE00`** | **`0x100`** | **`0x10`** | **`0x1274B4`** | **Mod ITCM payload + `g_skip_3d_draw` @ `0x01FFDF00`** |
+| **2** | **`0x01FFDE00`** | **`0x100`** | **`0x10`** | **`0x1274B4`** | **Mod ITCM payload + `g_skip_3d_draw` (`0x01FFDF00`) & `g_turbo_toggle` (`0x01FFDF01`)** |
 
 ### Hardware Cache & Stack Safety
 - On ARM946E-S, ITCM is 32 KB (`0x01FF8000..0x02000000`). Entry 2 ends at `0x01FFDF10`, leaving `0x20F0` (8,432 bytes) unused.
@@ -89,32 +89,35 @@ On Nintendo DS hardware, `G3X_Reset` does **not** discard polygons already submi
    - Require bit 8 == 0 (**R held**).
    - Require `(keys & 0x030C) != 0` (**not** holding `L+R+START+SELECT` soft-reset).
 3. If `app->wireless_mgr ([app + 0x130]) != NULL`, call `0x020A3A80` (`IsWirelessActive`) and bail to 1x if non-zero.
-4. **Tick 1 (headless logic/animation step):**
+4. **Headless Ticks (alternating 2 and 1 per VBlank => exact 2.5x average speed):**
+   - Flip `g_turbo_toggle` (`0x01FFDF01`) via `toggle ^= 1`, then run `r6 = 1 + toggle` headless ticks (2 headless + 1 drawn = 3 ticks on odd frames; 1 headless + 1 drawn = 2 ticks on even frames):
    - Set `g_skip_3d_draw` (`0x01FFDF00`) = `1`.
    - Call `SceneTree::UpdateAll(app*)` (`0x01FF977C`).
    - Clear `g_skip_3d_draw` = `0`.
-   - Drain Tick 1's 2D OAM queue via `0x02067570->vtable[+0x3C]()`.
-   - Call `0x020BD374` (`NNS_G3dGeFlushBuffer`) to flush any matrix commands buffered in RAM during Tick 1.
+   - Drain the headless tick's 2D OAM queue via `0x02067570->vtable[+0x3C]()`.
+   - Call `0x020BD374` (`NNS_G3dGeFlushBuffer`) to flush any matrix commands buffered in RAM during the headless tick.
    - Wait for `REG_GXSTAT` (`0x04000600`) busy bit 27 to clear.
    - Call `0x02022C2C` (`BeginFrame3D` = `(app + 0xfc)->vtable[+0x10]()`) to reset `G3X` + `MtxStack` and restore `DISP3DCNT`, `ClearColor`, `Fog`, `EdgeColor`, and `ToonTable` **without** invoking `Init3D` (`0x02022bac`, which calls `G3X_Init` + `NNS_G3dGlbInit` and wipes textures/camera/lights).
    - Advance per-tick deferred messages (`0x01FFA25C`), global timers (`0x01FFB150`), and task queue (`0x02014CBC`).
    - Intentionally **do not** re-run `SoundDriver::Update` (keeps music at 1x) or `InputManager::Update` (keeps menu presses crisp with no double-triggers).
-   - Check `app->active_scene ([app + 0x68]) != NULL` in case Tick 1 exited battle.
-5. **Tick 2 (normal rendered step):**
+   - Check `app->active_scene ([app + 0x68]) != NULL` after each headless tick in case battle ended mid-frame.
+5. **Final Rendered Tick:**
    - Call `SceneTree::UpdateAll(app*)` (`0x01FF977C`) with `g_skip_3d_draw == 0`, rendering the up-to-date 2D/3D frame cleanly.
 
 ---
 
-## 4. Faster Menu Open/Close & Screen Transitions (ARM9)
+## 4. Faster Menu Open/Close, Fades & Async Loading (ARM9)
 
-Four 2-byte Thumb instructions in `ARM9` are patched directly:
+Six surgical patches in `ARM9` eliminate artificial menu and file-loading bottlenecks:
 
 | Patch | ARM9 Address | Original | Patched | Effect |
 | --- | --- | --- | --- | --- |
 | `Fade::Start` | `0x02042C48` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster smooth fx32 screen fades (15f -> 4f, 30f -> 8f; `0` stays instant, `1` stays 1f) |
 | `Fade::StartIfDifferent` | `0x02042C9E` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster conditional screen fades |
+| `BlendFade::Start` | `0x02042E60` | `18 03` (`lsls r0, r3, #0xc`) | `98 02` (`lsls r0, r3, #0xa`) | 4x faster Field/UI blend fades |
 | Sliding Window Class #1 ctor | `0x020A3B7C` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster menu panel open/close slide (4f -> 1f; `[r4 + 0x74]`) |
 | Sliding Window Class #2 ctor | `0x020A42B0` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster secondary menu panel open/close slide (4f -> 1f; `[r4 + 0x78]`) |
+| Async File Read Budget | `0x0210AE38` | `00 28 00 00` (`10 KB/frame`) | `00 00 08 00` (`512 KB/frame`) | Removes 10 KB/frame streaming throttle in `CMemoryFile::AsyncReadStep` (`0x02073864`) & NARC subfile reader (`0x02098040`) |
 
 ---
 

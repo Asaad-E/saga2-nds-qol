@@ -13,19 +13,20 @@ Fixes all text overflow issues in the Tutorial / Explanation NPC across every me
 
 See [docs/TUTORIAL_CHANGES.md](docs/TUTORIAL_CHANGES.md) for the complete breakdown.
 
-### 2. Hold-R Battle 2x Speed (No Animation Skipping, 1x Music)
-Adds a dedicated **2x battle turbo** implemented in native ARM9 Thumb-1 assembly (loaded into zero-wait-state ITCM via NitroSDK's autoloader):
-- **Hold `R` during battle** (`scene_id == 3`) to run combat animations, effects, and turn logic at **2x speed**.
+### 2. Hold-R Battle 2.5x Speed (No Animation Skipping, 1x Music)
+Adds a dedicated **2.5x battle turbo** implemented in native ARM9 Thumb-1 assembly (loaded into zero-wait-state ITCM via NitroSDK's autoloader):
+- **Hold `R` during battle** (`scene_id == 3`) to run combat animations, effects, and turn logic at **2.5x speed** (alternating 3 ticks and 2 ticks per VBlank frame).
 - **Release `R`** to return immediately to **1x speed**.
 - **Keeps all animations intact** — completely separate from the game's built-in `B`-button animation cut/skip.
-- **Keeps BGM and menu controls at 1x** — does not run the audio driver or input polling twice per frame, preventing pitch/tempo distortion and double button presses.
-- **Clean 3D/2D rendering** — suppresses 3D polygon/vertex submission during the intermediate tick (while preserving bone/matrix calculations), drains the 2D OAM queue, flushes the G3D buffer (`NNS_G3dGeFlushBuffer`), and runs the native per-frame 3D reset (`BeginFrame3D`) before the displayed tick.
+- **Keeps BGM and menu controls at 1x** — does not run the audio driver or input polling multiple times per frame, preventing pitch/tempo distortion and double button presses.
+- **Clean 3D/2D rendering** — suppresses 3D polygon/vertex submission during intermediate headless ticks (while preserving bone/matrix calculations), drains the 2D OAM queue, flushes the G3D buffer (`NNS_G3dGeFlushBuffer`), and runs the native per-frame 3D reset (`BeginFrame3D`) before each next tick.
 - **Safety guards** — automatically disabled outside of battle, during Wireless/Multiplayer, and when holding the soft-reset combo (`L + R + START + SELECT`).
 
-### 3. Faster Menu Open/Close & Screen Transitions (4x)
-Speeds up sluggish menu animations and screen transitions across Camp, Field, Shop, and Battle menus:
+### 3. Faster Menus, Fades & Loading (4x UI / 51x Async I/O Budget)
+Eliminates artificial delays when opening/closing menus and entering/exiting houses or maps:
+- **Removed artificial 10 KB/frame async file-read throttle (`0x0210AE38`):** the original game capped all concurrent async NitroFS/NARC reads to **`0x2800` (10 KB/frame)**, forcing 10–60 wasted VBlank frames and fragmented reads on map/house/menu loads. Raised to **`0x00080000` (512 KB/frame)** so files finish in a single contiguous read.
 - **Sliding menu windows (4x faster):** reduces default open/close slide duration from **4 frames -> 1 frame** in both base sliding window classes (`0x020A3B7C` & `0x020A42B0`).
-- **Menu & scene fades (4x faster):** speeds up screen fade transitions (`Fade::Start` @ `0x02042C48` & `Fade::StartIfDifferent` @ `0x02042C9E`), cutting Camp Menu open/close fade time from **30 frames (500 ms)** down to **8 frames (~133 ms)** while preserving smooth interpolation.
+- **Screen & blend fades (4x faster):** speeds up `Fade::Start` (`0x02042C48`), `Fade::StartIfDifferent` (`0x02042C9E`), and `BlendFade::Start` (`0x02042E60`), cutting 15-frame fades to 4 frames (~66 ms) and 30-frame fades to 8 frames (~133 ms) while preserving smooth interpolation.
 
 See [docs/TECHNICAL.md](docs/TECHNICAL.md) for full reverse-engineering notes, memory map, and assembly architecture.
 

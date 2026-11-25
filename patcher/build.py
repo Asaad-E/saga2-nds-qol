@@ -64,9 +64,9 @@ def patch_rom_bytes(
         for k, v in patched_files.items():
             print(f'  {k}: {files[k][2]} -> {len(v)} bytes (OK)')
 
-    # 2. Assemble ITCM Battle 2x Speed payload
+    # 2. Assemble ITCM Battle 2.5x Speed payload
     if verbose:
-        print('\n[2/3] Assembling ITCM Battle 2x Speed patch (Hold R -> 2x, Release -> 1x)...')
+        print('\n[2/3] Assembling ITCM Battle 2.5x Speed patch (Hold R -> 2.5x, Release -> 1x)...')
     patch_base, patch_size, payload, labels = build_itcm_patch()
     if verbose:
         lbl_str = ', '.join(f'{k}={v:#x}' for k, v in labels.items())
