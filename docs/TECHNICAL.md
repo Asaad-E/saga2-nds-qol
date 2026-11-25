@@ -94,8 +94,9 @@ On Nintendo DS hardware, `G3X_Reset` does **not** discard polygons already submi
    - Call `SceneTree::UpdateAll(app*)` (`0x01FF977C`).
    - Clear `g_skip_3d_draw` = `0`.
    - Drain Tick 1's 2D OAM queue via `0x02067570->vtable[+0x3C]()`.
+   - Call `0x020BD374` (`NNS_G3dGeFlushBuffer`) to flush any matrix commands buffered in RAM during Tick 1.
    - Wait for `REG_GXSTAT` (`0x04000600`) busy bit 27 to clear.
-   - Clear `[0x02121D09] = 0` and call `0x02022BAC` (`G3X_Reset` + `NNS_G3dGeFlushBuffer` + callback reset).
+   - Call `0x02022C2C` (`BeginFrame3D` = `(app + 0xfc)->vtable[+0x10]()`) to reset `G3X` + `MtxStack` and restore `DISP3DCNT`, `ClearColor`, `Fog`, `EdgeColor`, and `ToonTable` **without** invoking `Init3D` (`0x02022bac`, which calls `G3X_Init` + `NNS_G3dGlbInit` and wipes textures/camera/lights).
    - Advance per-tick deferred messages (`0x01FFA25C`), global timers (`0x01FFB150`), and task queue (`0x02014CBC`).
    - Intentionally **do not** re-run `SoundDriver::Update` (keeps music at 1x) or `InputManager::Update` (keeps menu presses crisp with no double-triggers).
    - Check `app->active_scene ([app + 0x68]) != NULL` in case Tick 1 exited battle.
@@ -104,7 +105,20 @@ On Nintendo DS hardware, `G3X_Reset` does **not** discard polygons already submi
 
 ---
 
-## 4. Tutorial Text Binary Formats
+## 4. Faster Menu Open/Close & Screen Transitions (ARM9)
+
+Four 2-byte Thumb instructions in `ARM9` are patched directly:
+
+| Patch | ARM9 Address | Original | Patched | Effect |
+| --- | --- | --- | --- | --- |
+| `Fade::Start` | `0x02042C48` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster smooth fx32 screen fades (15f -> 4f, 30f -> 8f; `0` stays instant, `1` stays 1f) |
+| `Fade::StartIfDifferent` | `0x02042C9E` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster conditional screen fades |
+| Sliding Window Class #1 ctor | `0x020A3B7C` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster menu panel open/close slide (4f -> 1f; `[r4 + 0x74]`) |
+| Sliding Window Class #2 ctor | `0x020A42B0` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster secondary menu panel open/close slide (4f -> 1f; `[r4 + 0x78]`) |
+
+---
+
+## 5. Tutorial Text Binary Formats
 
 Loaded by `ARM9 @ 0x0204C920`:
 - `data/event/tutorial_main_help.bin` (`DNGC`, 12 entries)

@@ -21,7 +21,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from patcher.battle_2x_asm import HOOK_SITES, ITCM_PATCH_BASE, ITCM_PATCH_SIZE, ITCM_PATCH_BSS_SIZE
+from patcher.battle_2x_asm import (
+    FAST_MENU_PATCHES,
+    HOOK_SITES,
+    ITCM_PATCH_BASE,
+    ITCM_PATCH_BSS_SIZE,
+    ITCM_PATCH_SIZE,
+)
 from patcher.nitrofs import crc16_nds, measure_px, parse_dngc, parse_nftr, parse_nitrofs
 from patcher.tutorial_fix import MAX_DIALOGUE_LINE_PX, MAX_SUB_HELP_PX, MAX_SUB_S1_PX
 
@@ -85,7 +91,15 @@ def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> N
     for i, (dst, sz, bss, src_off) in enumerate(entries):
         print(f'     Entry {i}: dst={dst:#010x} sz={sz:#x} bss={bss:#x} src_off={src_off:#x}')
 
-    # 4. Optional Capstone disassembly check of the 3 ARM9 hook sites
+    # 4. Verify fast-menu patches & optional Capstone disassembly of hook sites
+    for name, (vaddr, _, expected_patched) in FAST_MENU_PATCHES.items():
+        off = vaddr - arm9_ram
+        actual = arm9[off : off + len(expected_patched)]
+        assert actual == expected_patched, (
+            f'Fast-menu patch {name!r} @ {vaddr:#x} mismatch: got {actual.hex()}, expected {expected_patched.hex()}'
+        )
+    print(f'[OK] All {len(FAST_MENU_PATCHES)} fast-menu open/close & fade patches verified.')
+
     try:
         from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs
 

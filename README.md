@@ -19,8 +19,13 @@ Adds a dedicated **2x battle turbo** implemented in native ARM9 Thumb-1 assembly
 - **Release `R`** to return immediately to **1x speed**.
 - **Keeps all animations intact** — completely separate from the game's built-in `B`-button animation cut/skip.
 - **Keeps BGM and menu controls at 1x** — does not run the audio driver or input polling twice per frame, preventing pitch/tempo distortion and double button presses.
-- **Clean 3D/2D rendering** — suppresses 3D polygon/vertex submission during the intermediate tick (while preserving bone/matrix calculations), drains the 2D OAM queue, and resets the 3D GX state cleanly before the displayed tick.
+- **Clean 3D/2D rendering** — suppresses 3D polygon/vertex submission during the intermediate tick (while preserving bone/matrix calculations), drains the 2D OAM queue, flushes the G3D buffer (`NNS_G3dGeFlushBuffer`), and runs the native per-frame 3D reset (`BeginFrame3D`) before the displayed tick.
 - **Safety guards** — automatically disabled outside of battle, during Wireless/Multiplayer, and when holding the soft-reset combo (`L + R + START + SELECT`).
+
+### 3. Faster Menu Open/Close & Screen Transitions (4x)
+Speeds up sluggish menu animations and screen transitions across Camp, Field, Shop, and Battle menus:
+- **Sliding menu windows (4x faster):** reduces default open/close slide duration from **4 frames -> 1 frame** in both base sliding window classes (`0x020A3B7C` & `0x020A42B0`).
+- **Menu & scene fades (4x faster):** speeds up screen fade transitions (`Fade::Start` @ `0x02042C48` & `Fade::StartIfDifferent` @ `0x02042C9E`), cutting Camp Menu open/close fade time from **30 frames (500 ms)** down to **8 frames (~133 ms)** while preserving smooth interpolation.
 
 See [docs/TECHNICAL.md](docs/TECHNICAL.md) for full reverse-engineering notes, memory map, and assembly architecture.
 

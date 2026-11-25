@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from .battle_2x_asm import (
+    FAST_MENU_PATCHES,
     HOOK_SITES,
     ITCM_PATCH_BSS_SIZE,
     build_itcm_patch,
@@ -103,6 +104,20 @@ def patch_rom_bytes(
                 f'got {actual.hex()}, expected {expected_bytes.hex()}'
             )
         arm9[off : off + 4] = encode_thumb_bl(vaddr, labels[target_label])
+
+    # Apply 4x faster menu open/close & screen fade patches
+    for name, (vaddr, expected_bytes, patched_bytes) in FAST_MENU_PATCHES.items():
+        off = vaddr - arm9_ram
+        n = len(expected_bytes)
+        actual = bytes(arm9[off : off + n])
+        if actual != expected_bytes:
+            raise ValueError(
+                f'Unexpected bytes at fast-menu patch {name!r} ({vaddr:#x}): '
+                f'got {actual.hex()}, expected {expected_bytes.hex()}'
+            )
+        arm9[off : off + n] = patched_bytes
+        if verbose:
+            print(f'  Fast-menu patch {name:24s} @ {vaddr:#010x}: {expected_bytes.hex()} -> {patched_bytes.hex()}')
 
     # Append ITCM payload + 3-entry autoload table (preserving original ITCM & DTCM entries)
     mp_list = struct.unpack_from('<II', arm9, 0xB9C)

@@ -16,6 +16,18 @@ HOOK_SITES: dict[str, tuple[int, bytes, str]] = {
     'buffer_op': (0x020BD442, bytes.fromhex('051c1e48'), 'hook_buffer_op'),
 }
 
+# Surgical ARM9 patches for 4x faster menu open/close animations & screen fades:
+#   - Fade::Start (0x02042c48) & Fade::StartIfDifferent (0x02042c9e):
+#       `lsls r0, r2, #0xc` (1.0x) -> `lsls r0, r2, #0xa` (4x faster smooth fade)
+#   - Sliding Menu Window Class #1 (0x020a3b7c) & Class #2 (0x020a42b0):
+#       `movs r0, #4` (4-frame slide) -> `movs r0, #1` (1-frame snappy open/close)
+FAST_MENU_PATCHES: dict[str, tuple[int, bytes, bytes]] = {
+    'fade_start_4x': (0x02042C48, bytes.fromhex('1003'), bytes.fromhex('9002')),
+    'fade_start_if_diff_4x': (0x02042C9E, bytes.fromhex('1003'), bytes.fromhex('9002')),
+    'menu_slide_class1_fast': (0x020A3B7C, bytes.fromhex('0420'), bytes.fromhex('0120')),
+    'menu_slide_class2_fast': (0x020A42B0, bytes.fromhex('0420'), bytes.fromhex('0120')),
+}
+
 
 def encode_thumb_bl(src_pc: int, dst_addr: int) -> bytes:
     """Encode a 32-bit Thumb-1 BL instruction from `src_pc` to `dst_addr`."""
@@ -218,6 +230,9 @@ def build_itcm_patch() -> tuple[int, int, bytes, dict[str, int]]:
     a.ldr_imm(1, 1, 0x3C)                     # OAM_Mgr::PostUpdate
     a.blx_reg(1)
 
+    # Flush any matrix commands buffered in RAM during Tick 1
+    a.bl_abs(0x020BD374)                      # NNS_G3dGeFlushBuffer()
+
     # Wait for GXSTAT busy bit (0x04000600 bit 27) to clear
     a.ldr_lit(2, 0x04000600)
     a.movs_imm(0, 2)
@@ -227,11 +242,10 @@ def build_itcm_patch() -> tuple[int, int, bytes, dict[str, int]]:
     a.tst(1, 0)
     a.bne('wait_gx')
 
-    # Reset 3D GX matrix stack & state cleanly before Tick 2
-    a.ldr_lit(0, 0x02121D08)
-    a.movs_imm(1, 0)
-    a.strb_imm(1, 0, 1)                       # [0x02121d09] = 0
-    a.bl_abs(0x02022BAC)                      # G3X_Reset + NNS_G3dGeFlushBuffer + callbacks
+    # Run per-frame 3D reset (G3X_Reset + G3X_ResetMtxStack + DISP3DCNT/ClearColor/Fog/Toon)
+    # without calling Init3D (0x02022bac), which would invoke G3X_Init + NNS_G3dGlbInit
+    # and wipe 3D texturing/camera/lights (causing a white screen)!
+    a.bl_abs(0x02022C2C)                      # BeginFrame3D() = (app + 0xfc)->vtable[+0x10]()
 
     # Run per-tick engine updates (deliberately skipping InputManager & SoundDriver!)
     a.bl_abs(0x01FFA25C)                      # Deferred message queue flush
