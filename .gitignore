@@ -1,0 +1,27 @@
+# SaGa 2 (NDS) Mod — Tutorial Fix + Battle 2x Speed
+# Never commit copyrighted ROMs or save files
+*.nds
+*.srl
+*.sav
+*.dsv
+*.bak
+*.tmp
+*.verify_tmp
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

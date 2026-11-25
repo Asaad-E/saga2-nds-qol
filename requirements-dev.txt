@@ -1,0 +1,2 @@
+# Optional dependency for ARM Thumb disassembly output (--disasm / verify_rom.py)
+capstone>=5.0.0
