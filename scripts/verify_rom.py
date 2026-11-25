@@ -27,6 +27,7 @@ from patcher.battle_2x_asm import (
     ITCM_PATCH_BASE,
     ITCM_PATCH_BSS_SIZE,
     ITCM_PATCH_SIZE,
+    OVERLAY_PATCHES,
 )
 from patcher.nitrofs import crc16_nds, measure_px, parse_dngc, parse_nftr, parse_nitrofs
 from patcher.tutorial_fix import MAX_DIALOGUE_LINE_PX, MAX_SUB_HELP_PX, MAX_SUB_S1_PX
@@ -98,7 +99,25 @@ def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> N
         assert actual == expected_patched, (
             f'Fast-menu patch {name!r} @ {vaddr:#x} mismatch: got {actual.hex()}, expected {expected_patched.hex()}'
         )
-    print(f'[OK] All {len(FAST_MENU_PATCHES)} fast-menu open/close & fade patches verified.')
+    print(f'[OK] All {len(FAST_MENU_PATCHES)} fast-menu & async-loading ARM9 patches verified.')
+
+    # 4b. Verify in-place OV9 overlay patches
+    ov9_entries: dict[int, tuple[int, int, int, int]] = {}
+    for i in range(new_ov9_sz // 32):
+        ov_id, ram_addr, ram_sz, _, _, _, fid, flags = struct.unpack_from('<IIIIIIII', out, new_ov9_off + i * 32)
+        f_start, _ = struct.unpack_from('<II', out, fat_off + fid * 8)
+        ov9_entries[ov_id] = (ram_addr, ram_sz, f_start, flags)
+
+    for name, (ov_id, vaddr, _, expected_patched) in OVERLAY_PATCHES.items():
+        ram_addr, _, f_start, flags = ov9_entries[ov_id]
+        assert flags == 0
+        rom_pos = f_start + (vaddr - ram_addr)
+        actual = out[rom_pos : rom_pos + len(expected_patched)]
+        assert actual == expected_patched, (
+            f'Overlay patch {name!r} (OV9_{ov_id} @ {vaddr:#x}) mismatch: '
+            f'got {actual.hex()}, expected {expected_patched.hex()}'
+        )
+    print(f'[OK] All {len(OVERLAY_PATCHES)} OV9 overlay patches verified.')
 
     try:
         from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs

@@ -48,76 +48,61 @@ To avoid modifying `ARM7`, `FNT`, `ICON`, or any of the 6,167 untouched NitroFS 
 | --- | --- | --- | --- | --- | --- |
 | 0 | `0x01FF8000` | `0x5DBC` | `0x44` | `0x1216A0` | Original ITCM (`0x01FF8000..0x01FFDE00`) |
 | 1 | `0x027E0000` | `0x58` | `0x4A8` | `0x12745C` | Original DTCM |
-| **2** | **`0x01FFDE00`** | **`0x100`** | **`0x10`** | **`0x1274B4`** | **Mod ITCM payload + `g_skip_3d_draw` (`0x01FFDF00`) & `g_turbo_toggle` (`0x01FFDF01`)** |
+| **2** | **`0x01FFDE00`** | **`0x100`** | **`0x0`** | **`0x1274B4`** | **Mod ITCM payload (`fast_60fps_hook`, 0 bytes BSS)** |
 
 ### Hardware Cache & Stack Safety
-- On ARM946E-S, ITCM is 32 KB (`0x01FF8000..0x02000000`). Entry 2 ends at `0x01FFDF10`, leaving `0x20F0` (8,432 bytes) unused.
+- On ARM946E-S, ITCM is 32 KB (`0x01FF8000..0x02000000`). Entry 2 ends at `0x01FFDF00`, leaving `0x2100` (8,448 bytes) unused.
 - `_start` places all CPU stacks (SVC, IRQ, SYS) in **DTCM** (`0x027E3FC0`), never ITCM.
 - `_start` executes the autoloader (`0x02000a1c`) — including I-Cache invalidation (`mcr p15, 0, r4, c7, c5, 1`), D-Cache clean+invalidate (`c7, c14, 1`), and write-buffer drain (`c7, c10, 4`) — **before** zeroing Main RAM BSS (`0x021216A0..0x0213C9C0`). Thus the mod consumes **0 bytes of additional Main RAM**.
 
 ---
 
-## 3. Hold-R Battle 2x Speed Architecture
+## 3. Native 60 FPS Fast-Forward Architecture
 
 ### Why `R` Was Chosen
 Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`) and all battle handlers in `OV9_1` confirmed:
 - `A` = Confirm, `B` = Cancel / native animation cut (`cut.NCGR`, message `0x2DC860`), `X` = Link/Change, `Y` / `SELECT` = View toggle, `START` = Soft-reset combo only.
 - **`L` and `R` are completely unused in battle (`OV9_1`).**
 
-### Frame Loop & 3D Double-Draw Problem
-In the main frame loop (`ARM9 @ 0x02014554`), each VBlank frame runs:
-1. Sound driver updates (`0x020434B4`, `0x02043308`)
-2. Deferred message flush (`0x01FFA25C`) & global 32-slot frame timers (`0x01FFB150`)
-3. `InputManager::Update` (`0x0206B424`) — event-driven (`KEY_DOWN = 0xBD`, `KEY_UP = 0xBE`, `KEY_HELD = 0xBF`)
-4. Event/task queue update (`app->vtable[+0xD4]`, `0x02014CBC`)
-5. **`SceneTree::UpdateAll(app*)`** (`0x01FF977C`, called from `0x02014650`) — updates game logic, battle scripts, skeletal animations, particles, AND submits 2D OAM sprites + 3D polygons in the same traversal.
-6. 2D OAM queue commit (`0x02067570->vtable[+0x3C]`) & GX wait / buffer swap.
+### Outer Frame Pacer (`ARM9 @ 0x02000CFC..0x02000D3E`)
+*SaGa 2* is natively a **30 FPS** game (`vblanks_per_frame = 2`, set at `0x02000CFE` via `Clock_SetVBlanksPerFrame(2)`):
+- VBlank ISR (`0x0206DF64`) increments `g_clock.vblank_count` (`[0x0212F84C + 0x10]`) at 60 Hz.
+- The outer loop (`0x02000D14..0x02000D3E`) calls `OS_WaitVBlankIntr(1, 1)` (`0x020C90A0`) until `vblank_count >= next_update_vblank`, runs `App::MainLoopStep` (`0x02014554`), and calls `Clock_StepFrame()` (`0x0207C0AC`, called **only** at `0x02000D3A`), which adds `vblanks_per_frame` (`2`) to `next_update_vblank` (`+0x00`), `total_vblanks` (`+0x04`), and clamped `play_time_ticks` (`+0x08`, 60 ticks = 1 real second).
+- Vanilla code itself switches to 60 FPS (`Clock_SetVBlanksPerFrame(1)`) during `OV9_2` Credits (`0x0214D864`) and `OV9_4` (`0x021501A6`), confirming the entire engine (3D GX, OAM, BG, VRAM DMA, `NNS_SndMain`) is natively 60 FPS-safe.
 
-On Nintendo DS hardware, `G3X_Reset` does **not** discard polygons already submitted to Polygon RAM prior to `G3_SwapBuffers`. Simply calling `SceneTree::UpdateAll` twice per frame would double-draw every 3D model and particle, corrupting visuals and overflowing the 2048-polygon / 6144-vertex hardware limits.
-
-### The Three ARM9 Thumb Hooks
+### Single ARM9 Thumb Hook
 
 | Hook | Address | Original Bytes | Target in ITCM | Purpose |
 | --- | --- | --- | --- | --- |
-| 1 | `0x02014650` | `e5f7 94f8` (`bl #0x1ff977c`) | `0x01FFDE00` (`battle_2x_update_hook`) | Runs extra Tick 1 when Battle + R held |
-| 2 | `0x020BD3D2` | `051c 0120` inside `NNS_G3dGeSendDL` | `0x01FFDE7C` (`hook_send_dl`) | Suppresses `.nsbmd` display lists during Tick 1 |
-| 3 | `0x020BD442` | `051c 1e48` inside `NNS_G3dGeBufferOP_N` | `0x01FFDE8C` (`hook_buffer_op`) | Suppresses vertex/geometry opcodes (`0x40`, `0x41`, `0x20..0x2B`) during Tick 1 while keeping matrix ops (`0x10..0x1F`) intact |
+| 1 | `0x02000D3A` | `7bf0 b7f9` (`bl #0x0207c0ac`) | `0x01FFDE00` (`fast_60fps_hook`) | Steps Frame Clock by +1 VBlank (60 FPS = 2.0x) instead of +2 when triggered |
 
-### Execution Flow of `battle_2x_update_hook` (`0x01FFDE00`)
-1. Check `app->scene_id ([app + 0x6C]) == 3` (Battle overlay `OV9_1`).
-2. Read `REG_KEYINPUT` (`0x04000130`, active-low):
-   - Require bit 8 == 0 (**R held**).
-   - Require `(keys & 0x030C) != 0` (**not** holding `L+R+START+SELECT` soft-reset).
-3. If `app->wireless_mgr ([app + 0x130]) != NULL`, call `0x020A3A80` (`IsWirelessActive`) and bail to 1x if non-zero.
-4. **Headless Ticks (alternating 2 and 1 per VBlank => exact 2.5x average speed):**
-   - Flip `g_turbo_toggle` (`0x01FFDF01`) via `toggle ^= 1`, then run `r6 = 1 + toggle` headless ticks (2 headless + 1 drawn = 3 ticks on odd frames; 1 headless + 1 drawn = 2 ticks on even frames):
-   - Set `g_skip_3d_draw` (`0x01FFDF00`) = `1`.
-   - Call `SceneTree::UpdateAll(app*)` (`0x01FF977C`).
-   - Clear `g_skip_3d_draw` = `0`.
-   - Drain the headless tick's 2D OAM queue via `0x02067570->vtable[+0x3C]()`.
-   - Call `0x020BD374` (`NNS_G3dGeFlushBuffer`) to flush any matrix commands buffered in RAM during the headless tick.
-   - Wait for `REG_GXSTAT` (`0x04000600`) busy bit 27 to clear.
-   - Call `0x02022C2C` (`BeginFrame3D` = `(app + 0xfc)->vtable[+0x10]()`) to reset `G3X` + `MtxStack` and restore `DISP3DCNT`, `ClearColor`, `Fog`, `EdgeColor`, and `ToonTable` **without** invoking `Init3D` (`0x02022bac`, which calls `G3X_Init` + `NNS_G3dGlbInit` and wipes textures/camera/lights).
-   - Advance per-tick deferred messages (`0x01FFA25C`), global timers (`0x01FFB150`), and task queue (`0x02014CBC`).
-   - Intentionally **do not** re-run `SoundDriver::Update` (keeps music at 1x) or `InputManager::Update` (keeps menu presses crisp with no double-triggers).
-   - Check `app->active_scene ([app + 0x68]) != NULL` after each headless tick in case battle ended mid-frame.
-5. **Final Rendered Tick:**
-   - Call `SceneTree::UpdateAll(app*)` (`0x01FF977C`) with `g_skip_3d_draw == 0`, rendering the up-to-date 2D/3D frame cleanly.
+### Execution Flow of `fast_60fps_hook` (`0x01FFDE00`)
+1. Load `r4 = *(0x02121C8C)` (`app*`); fall back to vanilla `Clock_StepFrame()` if `NULL`.
+2. If `app->wireless_mgr ([r4 + 0x130]) != NULL`, call `0x020A3A80` (`IsWirelessActive`) and fall back to 30 FPS if non-zero.
+3. Trigger **native 60 FPS (+1 VBlank)** if ANY of the following holds:
+   - **Scene transition:** `app->active_scene ([r4 + 0x68]) == NULL`.
+   - **Async streaming active:** `*(0x0212F830)` (`g_async_active_count`) `!= 0`.
+   - **Full both-screens loading fade:** Main screen (`0x021265A6`) and Sub screen (`0x0212666A`) `MASTER_BRIGHT` shadows are both pure black (`0x8010`) or both pure white (`0x4010`).
+   - **Hold-R in Battle:** `app->scene_id ([r4 + 0x6C]) == 3`, `REG_KEYINPUT (0x04000130)` bit 8 == 0 (`R` held), and `(keys & 0x030C) != 0` (not soft-resetting).
+4. **60 FPS step:** Adds `1` to `g_clock.next_update_vblank`, `g_clock.total_vblanks`, and clamped `g_clock.play_time_ticks` (`0x0212F84C`) without ever mutating `g_clock.vblanks_per_frame` (`+0x14`), ensuring zero stuck-state risk and 100% accurate real-time play time.
 
 ---
 
-## 4. Faster Menu Open/Close, Fades & Async Loading (ARM9)
+## 4. Faster Menu Open/Close, Fades & Loading Screens (`ARM9` + `OV9_2` + `OV9_4`)
 
-Six surgical patches in `ARM9` eliminate artificial menu and file-loading bottlenecks:
+Seven surgical patches in `ARM9` and four in-place patches in uncompressed overlays (`OV9_2`, `OV9_4`) eliminate artificial menu, fade, and loading bottlenecks:
 
-| Patch | ARM9 Address | Original | Patched | Effect |
+| Patch | Location | Original | Patched | Effect |
 | --- | --- | --- | --- | --- |
-| `Fade::Start` | `0x02042C48` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster smooth fx32 screen fades (15f -> 4f, 30f -> 8f; `0` stays instant, `1` stays 1f) |
-| `Fade::StartIfDifferent` | `0x02042C9E` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster conditional screen fades |
-| `BlendFade::Start` | `0x02042E60` | `18 03` (`lsls r0, r3, #0xc`) | `98 02` (`lsls r0, r3, #0xa`) | 4x faster Field/UI blend fades |
-| Sliding Window Class #1 ctor | `0x020A3B7C` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster menu panel open/close slide (4f -> 1f; `[r4 + 0x74]`) |
-| Sliding Window Class #2 ctor | `0x020A42B0` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster secondary menu panel open/close slide (4f -> 1f; `[r4 + 0x78]`) |
-| Async File Read Budget | `0x0210AE38` | `00 28 00 00` (`10 KB/frame`) | `00 00 08 00` (`512 KB/frame`) | Removes 10 KB/frame streaming throttle in `CMemoryFile::AsyncReadStep` (`0x02073864`) & NARC subfile reader (`0x02098040`) |
+| `Fade::Start` | `ARM9:0x02042C48` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster smooth fx32 screen fades |
+| `Fade::StartIfDifferent` | `ARM9:0x02042C9E` | `10 03` (`lsls r0, r2, #0xc`) | `90 02` (`lsls r0, r2, #0xa`) | 4x faster conditional screen fades |
+| `BlendFade::Start` | `ARM9:0x02042E60` | `18 03` (`lsls r0, r3, #0xc`) | `98 02` (`lsls r0, r3, #0xa`) | 4x faster Field/UI blend fades |
+| Sliding Window Class #1 ctor | `ARM9:0x020A3B7C` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster menu panel open/close slide (`[r4 + 0x74]`) |
+| Sliding Window Class #2 ctor | `ARM9:0x020A42B0` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster secondary menu panel slide (`[r4 + 0x78]`) |
+| Async File Read Budget | `ARM9:0x0210AE38` | `00 28 00 00` (`10 KB/tick`) | `00 00 0A 00` (`640 KB/tick`) | Removes 10 KB/tick throttle in `CMemoryFile` & `CNarcFile` |
+| `CSplitMemoryFile::ctor` | `ARM9:0x02073C3C` | `89 02` (`lsls r1, r1, #0xa` = 5 KB) | `09 04` (`lsls r1, r1, #0x10` = 320 KB) | Removes 5 KB/tick split-file throttle (26 asset-loader sites) |
+| Title Screen dtors (×2) | `OV9_4:0x0214337C, 0x0214340C` | `89 02` (`0x0A << 10` = 10 KB) | `09 04` (`0x0A << 16` = 640 KB) | Prevents Title Screen exit from resetting `0x0210AE38` back to 10 KB/tick |
+| Field Warp SE waits (×2) | `OV9_2:0x0214C9F4, 0x0214CA02` | `3b d0` / `34 d0` (`beq #0x214ca6e`) | `c0 46` (`nop`) | Starts map load immediately instead of stalling on door/stairs SFX |
 
 ---
 

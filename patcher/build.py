@@ -19,6 +19,7 @@ from .battle_2x_asm import (
     FAST_MENU_PATCHES,
     HOOK_SITES,
     ITCM_PATCH_BSS_SIZE,
+    OVERLAY_PATCHES,
     build_itcm_patch,
     encode_thumb_bl,
     format_disassembly,
@@ -64,9 +65,9 @@ def patch_rom_bytes(
         for k, v in patched_files.items():
             print(f'  {k}: {files[k][2]} -> {len(v)} bytes (OK)')
 
-    # 2. Assemble ITCM Battle 2.5x Speed payload
+    # 2. Assemble ITCM Native 60 FPS Fast-Forward payload
     if verbose:
-        print('\n[2/3] Assembling ITCM Battle 2.5x Speed patch (Hold R -> 2.5x, Release -> 1x)...')
+        print('\n[2/3] Assembling ITCM Native 60 FPS Fast-Forward patch (Hold R in Battle -> 60 FPS / 2x, Auto-60 FPS Loading)...')
     patch_base, patch_size, payload, labels = build_itcm_patch()
     if verbose:
         lbl_str = ', '.join(f'{k}={v:#x}' for k, v in labels.items())
@@ -118,6 +119,30 @@ def patch_rom_bytes(
         arm9[off : off + n] = patched_bytes
         if verbose:
             print(f'  Fast-menu patch {name:24s} @ {vaddr:#010x}: {expected_bytes.hex()} -> {patched_bytes.hex()}')
+
+    # Apply surgical in-place overlay (OV9) patches
+    ov9_entries: dict[int, tuple[int, int, int, int]] = {}
+    for i in range(ov9_size // 32):
+        ov_id, ram_addr, ram_sz, _, _, _, fid, flags = struct.unpack_from('<IIIIIIII', ov9_table, i * 32)
+        f_start, f_end = struct.unpack_from('<II', rom, fat_off + fid * 8)
+        ov9_entries[ov_id] = (ram_addr, ram_sz, f_start, flags)
+
+    for name, (ov_id, vaddr, expected_bytes, patched_bytes) in OVERLAY_PATCHES.items():
+        ram_addr, ram_sz, f_start, flags = ov9_entries[ov_id]
+        assert flags == 0, f'OV9_{ov_id} is unexpectedly compressed (flags={flags:#x})!'
+        off = vaddr - ram_addr
+        n = len(expected_bytes)
+        assert 0 <= off and off + n <= ram_sz, f'Overlay patch {name!r} out of range in OV9_{ov_id}'
+        rom_pos = f_start + off
+        actual = bytes(rom[rom_pos : rom_pos + n])
+        if actual != expected_bytes:
+            raise ValueError(
+                f'Unexpected bytes at overlay patch {name!r} (OV9_{ov_id} @ {vaddr:#x}): '
+                f'got {actual.hex()}, expected {expected_bytes.hex()}'
+            )
+        rom[rom_pos : rom_pos + n] = patched_bytes
+        if verbose:
+            print(f'  Overlay patch   {name:24s} @ OV9_{ov_id}:{vaddr:#010x}: {expected_bytes.hex()} -> {patched_bytes.hex()}')
 
     # Append ITCM payload + 3-entry autoload table (preserving original ITCM & DTCM entries)
     mp_list = struct.unpack_from('<II', arm9, 0xB9C)
