@@ -31,6 +31,23 @@ Eliminates every major artificial bottleneck when opening/closing menus, enterin
 - **Sliding menu windows (4x faster):** reduces default open/close slide duration from **4 frames -> 1 frame** in both base sliding window classes (`0x020A3B7C` & `0x020A42B0`).
 - **Screen & blend fades (4x faster):** speeds up `Fade::Start` (`0x02042C48`), `Fade::StartIfDifferent` (`0x02042C9E`), and `BlendFade::Start` (`0x02042E60`) while preserving smooth interpolation.
 
+### 4. Complete EN v2.12 Translation Bug-Fix Pass (61 NitroFS Files + ARM9 + OV9_1)
+Fixes every confirmed bug uncovered by a full binary/NFTR/disassembly audit of all 512 modified NitroFS files plus `ARM9` and overlays:
+- **Critical script & gameplay fixes:**
+  - `data/script/symbol/jamp1.scripb`: restored 13-slot string table shifted up by 2 slots (previously overwrote `'in'`/`'out'` triggers and displayed wrong town warp destinations).
+  - `data/script/field/2ta.scripb`: restored slots `[4..6]` shifted up by 1 (previously overwrote the `../data/msg/MUESE2.mst` path with `'500 MP obtained!'` and blanked slot `[6]`).
+  - `data/msg/world_002.mst #45`: corrected wrong-Relic mistranslation (`"Flame Magi"` -> `"Ice Crystal"`, JP `氷のマギ`).
+- **Untranslated live text, broken tags/escapes & hardcoded UI bugs:**
+  - `ARM9 @ 0x02101C30`: translated missing Japanese Arena fight #2 dialogue (`なかなかやるな。\n次は、第２戦目だ！` -> `Not bad.\nNext is fight number 2!`).
+  - `ARM9 @ 0x02116160`: translated UI fallback label (`非表示` -> `Hidden`).
+  - `OV9_1 @ 0x02174A0C`: removed stray double leading apostrophe (`"''%s' learned!"` -> `"'%s' learned!"`).
+  - `data/script/field/2rp.scripb str#5`: translated `'５００ＭＰを手に入れた！'` -> `'500 MP obtained!'`.
+  - `data/msg/MUESE1.mst #217`: fixed fullwidth closing paren in `(主人公名）` -> `(主人公名)` so name substitution works in `ARM9 @ 0x0204DB0C`.
+  - `data/msg/MUESE1.mst #265`: fixed broken `\So` escape -> `\nSo`.
+  - `data/msg/camp_static_msg.msb #126`: added missing space in `%s⇔%s Relationship`.
+- **Non-tutorial dialogue box overflows:** pixel-verified and cleanly re-wrapped all **115 overflowing `DMST` dialogue pages** across 29 `.mst` files (previously up to **334 px** in `SUBEVENT3.mst #4`, **280 px** in `Apollon.mst #3`, **276 px** in `SUBEVENT2.mst #49`, etc.) so **every single dialogue line across all 38 `.mst` files is strictly <= 232 px and <= 2 lines/page**.
+- **Typos, punctuation & terminology:** fixed all 44+ verified spelling/spacing/punctuation bugs (including `Magic Power Circuit`, `Explosion Attack`, `Repsira`, `Shachihoko`, `one's own life`, `magical`, `highly`, `moderate strength`, `evaluation`, `abilities`, `to to`, `?What?`, `.Wait`), unified all 47 Relic/item obtain popups with canonical `legend_name.bin` / `item_help.bin` names, fixed `subevent_message.bin #46` (`Quest` -> `Chest`), repaired Excel auto-date corruption in `w01t01a09.scripb`, and normalized informal `..` ellipses to `...`.
+
 See [docs/TECHNICAL.md](docs/TECHNICAL.md) for full reverse-engineering notes, memory map, and assembly architecture.
 
 ---
@@ -96,10 +113,11 @@ python scripts/verify_rom.py \
 .
 ├── patcher/
 │   ├── __init__.py
-│   ├── nitrofs.py          # NDS CRC16, NitroFS FNT/FAT, NFTR font metrics, DNGC & DMST codecs
-│   ├── tutorial_fix.py     # Tutorial NPC text fixes, typo cleanup, and pixel-exact re-wrapping
-│   ├── battle_2x_asm.py    # Zero-dependency Thumb-1 assembler & ITCM Battle 2x payload
-│   └── build.py            # CLI entry point to build patched ROMs and optional xdelta3 patches
+│   ├── nitrofs.py            # NDS CRC16, NitroFS FNT/FAT, NFTR metrics, DNGC/DMST/DCPB/MSB codecs
+│   ├── tutorial_fix.py       # Tutorial NPC text fixes, typo cleanup, and pixel-exact re-wrapping
+│   ├── translation_fixes.py  # Full EN v2.12 script, binary, overflow, typo & terminology fixes
+│   ├── battle_2x_asm.py      # Zero-dependency Thumb-1 assembler & ITCM 60 FPS payload
+│   └── build.py              # CLI entry point to build patched ROMs and optional xdelta3 patches
 ├── patches/
 │   └── SaGa2_EN_v2.12_to_TutorialFix_Battle2x.xdelta
 ├── scripts/

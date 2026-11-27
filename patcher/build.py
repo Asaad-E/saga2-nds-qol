@@ -25,6 +25,11 @@ from .battle_2x_asm import (
     format_disassembly,
 )
 from .nitrofs import crc16_nds, parse_nftr, parse_nitrofs
+from .translation_fixes import (
+    ARM9_TEXT_PATCHES,
+    OV9_TEXT_PATCHES,
+    fix_translation_bugs,
+)
 from .tutorial_fix import fix_tutorial_texts
 
 EXPECTED_ARM9_OFF = 0x4000
@@ -59,15 +64,33 @@ def patch_rom_bytes(
 
     # 1. Fix and pixel-verify all Tutorial NPC text files
     if verbose:
-        print('[1/3] Fixing and pixel-verifying all Tutorial NPC texts...')
+        print('[1/4] Fixing and pixel-verifying all Tutorial NPC texts...')
     patched_files, _, _ = fix_tutorial_texts(bytes(rom), files, sys_font, iwa_font)
     if verbose:
         for k, v in patched_files.items():
             print(f'  {k}: {files[k][2]} -> {len(v)} bytes (OK)')
 
-    # 2. Assemble ITCM Native 60 FPS Fast-Forward payload
+    # 2. Apply full EN v2.12 translation bug fixes (scripts, DMST overflows, typos, terminology)
     if verbose:
-        print('\n[2/3] Assembling ITCM Native 60 FPS Fast-Forward patch (Hold R in Battle -> 60 FPS / 2x, Auto-60 FPS Loading)...')
+        print('\n[2/4] Applying verified EN v2.12 translation bug fixes...')
+    tx_files, tx_stats = fix_translation_bugs(bytes(rom), files, iwa_font)
+    overlap = set(patched_files) & set(tx_files)
+    assert not overlap, f'Unexpected file overlap between tutorial_fix and translation_fixes: {overlap}'
+    patched_files.update(tx_files)
+    if verbose:
+        print(
+            f'  Patched {len(tx_files)} NitroFS files '
+            f"(DCPB={tx_stats['dcpb_files']} [{tx_stats['dcpb_slots']} slots], "
+            f"MSB={tx_stats['msb_files']}, "
+            f"DNGC={tx_stats['dngc_files']} [{tx_stats['dngc_edits']} edits], "
+            f"DMST={tx_stats['dmst_files']} [{tx_stats['dmst_text_edits']} text edits, "
+            f"{tx_stats['dmst_ellipsis_edits']} ellipses, "
+            f"{tx_stats['dmst_pages_rewrapped']} pages re-wrapped])"
+        )
+
+    # 3. Assemble ITCM Native 60 FPS Fast-Forward payload
+    if verbose:
+        print('\n[3/4] Assembling ITCM Native 60 FPS Fast-Forward patch (Hold R in Battle -> 60 FPS / 2x, Auto-60 FPS Loading)...')
     patch_base, patch_size, payload, labels = build_itcm_patch()
     if verbose:
         lbl_str = ', '.join(f'{k}={v:#x}' for k, v in labels.items())
@@ -76,9 +99,9 @@ def patch_rom_bytes(
         print('\n--- Disassembly of assembled ITCM payload ---')
         print(format_disassembly(patch_base, patch_size, payload, labels))
 
-    # 3. Patch ARM9, relocate OV9 table, and append updated NitroFS files
+    # 4. Patch ARM9, overlays, relocate OV9 table, and append updated NitroFS files
     if verbose:
-        print('\n[3/3] Patching ARM9, relocating OV9 table, and updating NitroFS FAT...')
+        print('\n[4/4] Patching ARM9, overlays, relocating OV9 table, and updating NitroFS FAT...')
     arm9_off, _, arm9_ram, arm9_size = struct.unpack_from('<IIII', rom, 0x20)
     arm7_off = struct.unpack_from('<I', rom, 0x30)[0]
     ov9_off, ov9_size = struct.unpack_from('<II', rom, 0x50)
@@ -106,32 +129,34 @@ def patch_rom_bytes(
             )
         arm9[off : off + 4] = encode_thumb_bl(vaddr, labels[target_label])
 
-    # Apply 4x faster menu open/close & screen fade patches
-    for name, (vaddr, expected_bytes, patched_bytes) in FAST_MENU_PATCHES.items():
+    # Apply 4x faster menu open/close, screen fade, and hardcoded ARM9 text patches
+    for name, (vaddr, expected_bytes, patched_bytes) in {**FAST_MENU_PATCHES, **ARM9_TEXT_PATCHES}.items():
         off = vaddr - arm9_ram
         n = len(expected_bytes)
+        assert len(patched_bytes) == n, f'ARM9 patch {name!r} length mismatch: {len(patched_bytes)} != {n}'
         actual = bytes(arm9[off : off + n])
         if actual != expected_bytes:
             raise ValueError(
-                f'Unexpected bytes at fast-menu patch {name!r} ({vaddr:#x}): '
+                f'Unexpected bytes at ARM9 patch {name!r} ({vaddr:#x}): '
                 f'got {actual.hex()}, expected {expected_bytes.hex()}'
             )
         arm9[off : off + n] = patched_bytes
         if verbose:
-            print(f'  Fast-menu patch {name:24s} @ {vaddr:#010x}: {expected_bytes.hex()} -> {patched_bytes.hex()}')
+            print(f'  ARM9 patch      {name:24s} @ {vaddr:#010x}: ({n}B OK)')
 
-    # Apply surgical in-place overlay (OV9) patches
+    # Apply surgical in-place overlay (OV9) patches (speed + hardcoded text)
     ov9_entries: dict[int, tuple[int, int, int, int]] = {}
     for i in range(ov9_size // 32):
         ov_id, ram_addr, ram_sz, _, _, _, fid, flags = struct.unpack_from('<IIIIIIII', ov9_table, i * 32)
         f_start, f_end = struct.unpack_from('<II', rom, fat_off + fid * 8)
         ov9_entries[ov_id] = (ram_addr, ram_sz, f_start, flags)
 
-    for name, (ov_id, vaddr, expected_bytes, patched_bytes) in OVERLAY_PATCHES.items():
+    for name, (ov_id, vaddr, expected_bytes, patched_bytes) in {**OVERLAY_PATCHES, **OV9_TEXT_PATCHES}.items():
         ram_addr, ram_sz, f_start, flags = ov9_entries[ov_id]
         assert flags == 0, f'OV9_{ov_id} is unexpectedly compressed (flags={flags:#x})!'
         off = vaddr - ram_addr
         n = len(expected_bytes)
+        assert len(patched_bytes) == n, f'OV9 patch {name!r} length mismatch: {len(patched_bytes)} != {n}'
         assert 0 <= off and off + n <= ram_sz, f'Overlay patch {name!r} out of range in OV9_{ov_id}'
         rom_pos = f_start + off
         actual = bytes(rom[rom_pos : rom_pos + n])
@@ -142,7 +167,7 @@ def patch_rom_bytes(
             )
         rom[rom_pos : rom_pos + n] = patched_bytes
         if verbose:
-            print(f'  Overlay patch   {name:24s} @ OV9_{ov_id}:{vaddr:#010x}: {expected_bytes.hex()} -> {patched_bytes.hex()}')
+            print(f'  Overlay patch   {name:24s} @ OV9_{ov_id}:{vaddr:#010x}: ({n}B OK)')
 
     # Append ITCM payload + 3-entry autoload table (preserving original ITCM & DTCM entries)
     mp_list = struct.unpack_from('<II', arm9, 0xB9C)
