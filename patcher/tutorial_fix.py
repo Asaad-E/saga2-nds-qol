@@ -205,10 +205,13 @@ def fix_tutorial_texts(
                 new_sub_msg[i][1].encode('shift_jis'),
             )
 
-    patched_files = {
-        'data/event/tutorial_main_help.bin': build_dngc(main_help),
-        'data/event/tutorial_sub_help.bin': build_dngc(new_sub_help),
-        'data/event/tutorial_sub_msg.bin': build_dngc(new_sub_msg),
-        'data/msg/tutorial.mst': build_dmst(new_dmst),
-    }
+    patched_files: dict[str, bytes] = {}
+    for path, new_data in (
+        ('data/event/tutorial_main_help.bin', build_dngc(main_help)),
+        ('data/event/tutorial_sub_help.bin', build_dngc(new_sub_help)),
+        ('data/event/tutorial_sub_msg.bin', build_dngc(new_sub_msg)),
+        ('data/msg/tutorial.mst', build_dmst(new_dmst)),
+    ):
+        if new_data != get_raw(path):
+            patched_files[path] = new_data
     return patched_files, new_sub_help, new_sub_msg

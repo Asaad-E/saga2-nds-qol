@@ -19,6 +19,7 @@ from .battle_2x_asm import (
     FAST_MENU_PATCHES,
     HOOK_SITES,
     ITCM_PATCH_BSS_SIZE,
+    OV9_HOOK_SITES,
     OVERLAY_PATCHES,
     build_itcm_patch,
     encode_thumb_bl,
@@ -88,9 +89,12 @@ def patch_rom_bytes(
             f"{tx_stats['dmst_pages_rewrapped']} pages re-wrapped])"
         )
 
-    # 3. Assemble ITCM Native 60 FPS Fast-Forward payload
+    # 3. Assemble ITCM Native 60 FPS & 2x Symbol Draw Distance payload
     if verbose:
-        print('\n[3/4] Assembling ITCM Native 60 FPS Fast-Forward patch (Hold R in Battle -> 60 FPS / 2x, Auto-60 FPS Loading)...')
+        print(
+            '\n[3/4] Assembling ITCM payload '
+            '(Hold R in Battle / Hold B in Field -> 60 FPS, 2x enemy draw distance)...'
+        )
     patch_base, patch_size, payload, labels = build_itcm_patch()
     if verbose:
         lbl_str = ', '.join(f'{k}={v:#x}' for k, v in labels.items())
@@ -150,6 +154,22 @@ def patch_rom_bytes(
         ov_id, ram_addr, ram_sz, _, _, _, fid, flags = struct.unpack_from('<IIIIIIII', ov9_table, i * 32)
         f_start, f_end = struct.unpack_from('<II', rom, fat_off + fid * 8)
         ov9_entries[ov_id] = (ram_addr, ram_sz, f_start, flags)
+
+    for name, (ov_id, vaddr, expected_bytes, target_label) in OV9_HOOK_SITES.items():
+        ram_addr, ram_sz, f_start, flags = ov9_entries[ov_id]
+        assert flags == 0, f'OV9_{ov_id} is unexpectedly compressed (flags={flags:#x})!'
+        off = vaddr - ram_addr
+        assert 0 <= off and off + 4 <= ram_sz, f'Overlay hook {name!r} out of range in OV9_{ov_id}'
+        rom_pos = f_start + off
+        actual = bytes(rom[rom_pos : rom_pos + 4])
+        if actual != expected_bytes:
+            raise ValueError(
+                f'Unexpected bytes at overlay hook {name!r} (OV9_{ov_id} @ {vaddr:#x}): '
+                f'got {actual.hex()}, expected {expected_bytes.hex()}'
+            )
+        rom[rom_pos : rom_pos + 4] = encode_thumb_bl(vaddr, labels[target_label])
+        if verbose:
+            print(f'  Overlay hook    {name:24s} @ OV9_{ov_id}:{vaddr:#010x} -> {labels[target_label]:#010x}')
 
     for name, (ov_id, vaddr, expected_bytes, patched_bytes) in {**OVERLAY_PATCHES, **OV9_TEXT_PATCHES}.items():
         ram_addr, ram_sz, f_start, flags = ov9_entries[ov_id]

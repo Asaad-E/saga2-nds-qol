@@ -48,7 +48,7 @@ To avoid modifying `ARM7`, `FNT`, `ICON`, or any of the 6,167 untouched NitroFS 
 | --- | --- | --- | --- | --- | --- |
 | 0 | `0x01FF8000` | `0x5DBC` | `0x44` | `0x1216A0` | Original ITCM (`0x01FF8000..0x01FFDE00`) |
 | 1 | `0x027E0000` | `0x58` | `0x4A8` | `0x12745C` | Original DTCM |
-| **2** | **`0x01FFDE00`** | **`0x100`** | **`0x0`** | **`0x1274B4`** | **Mod ITCM payload (`fast_60fps_hook`, 0 bytes BSS)** |
+| **2** | **`0x01FFDE00`** | **`0x100`** | **`0x0`** | **`0x1274B4`** | **Mod ITCM payload (`fast_60fps_hook` + `scale_draw_dist` + `sym_dist_check`, 0 bytes BSS)** |
 
 ### Hardware Cache & Stack Safety
 - On ARM946E-S, ITCM is 32 KB (`0x01FF8000..0x02000000`). Entry 2 ends at `0x01FFDF00`, leaving `0x2100` (8,448 bytes) unused.
@@ -59,10 +59,10 @@ To avoid modifying `ARM7`, `FNT`, `ICON`, or any of the 6,167 untouched NitroFS 
 
 ## 3. Native 60 FPS Fast-Forward Architecture
 
-### Why `R` Was Chosen
-Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`) and all battle handlers in `OV9_1` confirmed:
-- `A` = Confirm, `B` = Cancel / native animation cut (`cut.NCGR`, message `0x2DC860`), `X` = Link/Change, `Y` / `SELECT` = View toggle, `START` = Soft-reset combo only.
-- **`L` and `R` are completely unused in battle (`OV9_1`).**
+### Why `R` (Battle) and `B` (Field) Were Chosen
+Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`, `CInputDevice::Init @ 0x0206B1B8`) and handlers in `OV9_1` / `OV9_2` confirmed:
+- **Battle (`OV9_1`, `scene_id = 3`):** `A` = Confirm, `B` = Cancel / native animation cut (`cut.NCGR`, message `0x2DC860`), `X` = Link/Change, `Y` / `SELECT` = View toggle, `START` = Soft-reset combo only. **`L` and `R` are completely unused in battle.**
+- **Field (`OV9_2`, `scene_id = 2`):** Holding `B` (HW bit 1 = `0x0002` -> virtual bit 3 = `0x0008`) in `CFieldPlayer` (`OV9_2 @ 0x0214663C..0x0214664E`) only sets bit 1 (`0x02`) of `[player + 0x454]` (slow walk), while `just_pressed B` (`0x02146C08`) handles Cancel in dialogues/menus. Patching `OV9_2 @ 0x02146640` (`beq #0x2146650` -> `b #0x2146650`) cleanly removes slow-walk so holding `B` runs at full speed in native 60 FPS (2x).
 
 ### Outer Frame Pacer (`ARM9 @ 0x02000CFC..0x02000D3E`)
 *SaGa 2* is natively a **30 FPS** game (`vblanks_per_frame = 2`, set at `0x02000CFE` via `Clock_SetVBlanksPerFrame(2)`):
@@ -70,27 +70,32 @@ Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`) and all batt
 - The outer loop (`0x02000D14..0x02000D3E`) calls `OS_WaitVBlankIntr(1, 1)` (`0x020C90A0`) until `vblank_count >= next_update_vblank`, runs `App::MainLoopStep` (`0x02014554`), and calls `Clock_StepFrame()` (`0x0207C0AC`, called **only** at `0x02000D3A`), which adds `vblanks_per_frame` (`2`) to `next_update_vblank` (`+0x00`), `total_vblanks` (`+0x04`), and clamped `play_time_ticks` (`+0x08`, 60 ticks = 1 real second).
 - Vanilla code itself switches to 60 FPS (`Clock_SetVBlanksPerFrame(1)`) during `OV9_2` Credits (`0x0214D864`) and `OV9_4` (`0x021501A6`), confirming the entire engine (3D GX, OAM, BG, VRAM DMA, `NNS_SndMain`) is natively 60 FPS-safe.
 
-### Single ARM9 Thumb Hook
+### ARM9 & OV9 Thumb Hooks
 
 | Hook | Address | Original Bytes | Target in ITCM | Purpose |
 | --- | --- | --- | --- | --- |
-| 1 | `0x02000D3A` | `7bf0 b7f9` (`bl #0x0207c0ac`) | `0x01FFDE00` (`fast_60fps_hook`) | Steps Frame Clock by +1 VBlank (60 FPS = 2.0x) instead of +2 when triggered |
+| 1 | `ARM9:0x02000D3A` | `7bf0 b7f9` (`bl #0x0207c0ac`) | `fast_60fps_hook` | Steps Frame Clock by +1 VBlank (60 FPS = 2.0x) instead of +2 when triggered |
+| 2 | `ARM9:0x0203B1BC` | `d9f7 34fd` (`bl #0x02014c28`) | `scale_draw_dist` | Doubles positive script-supplied symbol draw distances (unsigned-clamped to `0x7FFF`; `-1` preserved) |
+| 3 | `OV9_2:0x02142606` | `3020 295e` (`movs r0,#0x30; ldrsh r1,[r5,r0]`) | `sym_dist_check` | Halves positive draw distance back to exact vanilla (`800 -> 400`, `2*d -> d`) for defeated enemies (`state == 8`) so respawn timers remain 100% vanilla |
 
 ### Execution Flow of `fast_60fps_hook` (`0x01FFDE00`)
 1. Load `r4 = *(0x02121C8C)` (`app*`); fall back to vanilla `Clock_StepFrame()` if `NULL`.
-2. If `app->wireless_mgr ([r4 + 0x130]) != NULL`, call `0x020A3A80` (`IsWirelessActive`) and fall back to 30 FPS if non-zero.
-3. Trigger **native 60 FPS (+1 VBlank)** if ANY of the following holds:
-   - **Scene transition:** `app->active_scene ([r4 + 0x68]) == NULL`.
-   - **Async streaming active:** `*(0x0212F830)` (`g_async_active_count`) `!= 0`.
-   - **Full both-screens loading fade:** Main screen (`0x021265A6`) and Sub screen (`0x0212666A`) `MASTER_BRIGHT` shadows are both pure black (`0x8010`) or both pure white (`0x4010`).
-   - **Hold-R in Battle:** `app->scene_id ([r4 + 0x6C]) == 3`, `REG_KEYINPUT (0x04000130)` bit 8 == 0 (`R` held), and `(keys & 0x030C) != 0` (not soft-resetting).
-4. **60 FPS step:** Adds `1` to `g_clock.next_update_vblank`, `g_clock.total_vblanks`, and clamped `g_clock.play_time_ticks` (`0x0212F84C`) without ever mutating `g_clock.vblanks_per_frame` (`+0x14`), ensuring zero stuck-state risk and 100% accurate real-time play time.
+2. Read hardware `REG_KEYINPUT (0x04000130)` (active low).
+3. If `app->active_scene ([r4 + 0x68]) == NULL` (scene-swap frames): jump straight to safety guards -> 60 FPS.
+4. Dispatch on `app->scene_id ([r4 + 0x6C])`:
+   - `scene_id == 2` (Field, `OV9_2`): auto-60 FPS in init/load/exit states (`0x00124F80..0x00124F83` or `0x00124FE4..0x00124FE7`); otherwise require bit 1 == 0 (`B` held).
+   - `scene_id == 3` (Battle, `OV9_1`): require bit 8 == 0 (`R` held).
+   - `scene_id == 7` or `14` (Camp, `OV9_0`): auto-60 FPS strictly in init/load/exit states (`0x00155CC0..0x00155CC4` or `0x00155DEF..0x00155DF1`); normal 30 FPS in active Camp menus (`>= 0x00155CC5`).
+   - All other scenes: fall back to vanilla 30 FPS.
+5. Require `(keys & 0x030C) != 0` (not soft-resetting with `L+R+START+SELECT`).
+6. Call `0x020A3A80` (`IsWirelessActive`, which directly queries the initialized singleton at `0x020675D0`) and fall back to 30 FPS if non-zero.
+7. **60 FPS step:** Adds `1` to `g_clock.next_update_vblank`, `g_clock.total_vblanks`, and clamped `g_clock.play_time_ticks` (`0x0212F84C`) without ever mutating `g_clock.vblanks_per_frame` (`+0x14`), ensuring zero stuck-state risk and 100% accurate real-time play time.
 
 ---
 
-## 4. Faster Menu Open/Close, Fades & Loading Screens (`ARM9` + `OV9_2` + `OV9_4`)
+## 4. Faster Menus, Fades, Loading Screens, Field B-Button & 2x Enemy Draw Distance (`ARM9` + `OV9_0` + `OV9_2` + `OV9_4`)
 
-Seven surgical patches in `ARM9` and four in-place patches in uncompressed overlays (`OV9_2`, `OV9_4`) eliminate artificial menu, fade, and loading bottlenecks:
+Ten surgical patches in `ARM9` and twelve in-place patches in uncompressed overlays (`OV9_0`, `OV9_2`, `OV9_4`) eliminate artificial menu/fade/loading bottlenecks, replace Field `B` slow-walk, keep ITCM arena metadata consistent, and double live field enemy symbol draw distance (`400 -> 800` units = 4x visible ground area) while keeping aggro radius (`+0x1C`) and defeated-enemy respawn distance (`state == 8`, decoupled via `sym_dist_check`) 100% vanilla:
 
 | Patch | Location | Original | Patched | Effect |
 | --- | --- | --- | --- | --- |
@@ -101,8 +106,14 @@ Seven surgical patches in `ARM9` and four in-place patches in uncompressed overl
 | Sliding Window Class #2 ctor | `ARM9:0x020A42B0` | `04 20` (`movs r0, #4`) | `01 20` (`movs r0, #1`) | 4x faster secondary menu panel slide (`[r4 + 0x78]`) |
 | Async File Read Budget | `ARM9:0x0210AE38` | `00 28 00 00` (`10 KB/tick`) | `00 00 0A 00` (`640 KB/tick`) | Removes 10 KB/tick throttle in `CMemoryFile` & `CNarcFile` |
 | `CSplitMemoryFile::ctor` | `ARM9:0x02073C3C` | `89 02` (`lsls r1, r1, #0xa` = 5 KB) | `09 04` (`lsls r1, r1, #0x10` = 320 KB) | Removes 5 KB/tick split-file throttle (26 asset-loader sites) |
+| `SymbolInfo::ctor` draw dist | `ARM9:0x020571BE` | `09 01` (`0x19 << 4` = 400) | `49 01` (`0x19 << 5` = 800) | Doubles default field symbol draw distance (`+0x30`) |
+| `SymbolInfo::Reset` draw dist | `ARM9:0x0205725A` | `00 01` (`0x19 << 4` = 400) | `40 01` (`0x19 << 5` = 800) | Doubles reset field symbol draw distance (`+0x30`) |
+| `OS_GetInitArenaLo(ITCM)` | `ARM9:0x020CA358` | `00 de ff 01` (`0x01FFDE00`) | `00 df ff 01` (`0x01FFDF00`) | Keeps NitroSDK ITCM arena low-bound consistent with Autoload Entry 2 |
 | Title Screen dtors (×2) | `OV9_4:0x0214337C, 0x0214340C` | `89 02` (`0x0A << 10` = 10 KB) | `09 04` (`0x0A << 16` = 640 KB) | Prevents Title Screen exit from resetting `0x0210AE38` back to 10 KB/tick |
-| Field Warp SE waits (×2) | `OV9_2:0x0214C9F4, 0x0214CA02` | `3b d0` / `34 d0` (`beq #0x214ca6e`) | `c0 46` (`nop`) | Starts map load immediately instead of stalling on door/stairs SFX |
+| Field Warp SE waits (×2) | `OV9_2:0x0214C9F4, 0x0214CA02` | `3b d0` / `34 d0` (`beq #0x214ca6e`) | `c0 46` (`nop`) | Starts map load immediately; Field dtor (`0x02043FC4`) cleanly stops SE channels 3–11 before bank unload (cuts door SE short safely) |
+| Field Player `B` slow-walk | `OV9_2:0x02146640` | `06 d0` (`beq #0x2146650`) | `06 e0` (`b #0x2146650`) | Disables held-`B` slow walk (`[player + 0x454] |= 2`) in Field |
+| Field Symbol fallback dist (×3) | `OV9_2:0x02142672, 82, 92` | `00 01` (`0x19 << 4` = 400) | `40 01` (`0x19 << 5` = 800) | Doubles X/Y/Z fallback draw distance threshold in `OV9_2` |
+| Field <-> Camp fades (×4) | `OV9_2:0x0214C9B6, 0x02148E80` & `OV9_0:0x0213F104, 0x02149504` | `08 22` / `0f 22` (`8` / `15` frames) | `01 22` (`1` frame) | Instant 1-frame fade (16.7 ms at 60 FPS) when opening/closing Camp |
 
 ---
 

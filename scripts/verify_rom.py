@@ -28,6 +28,7 @@ from patcher.battle_2x_asm import (
     ITCM_PATCH_BASE,
     ITCM_PATCH_BSS_SIZE,
     ITCM_PATCH_SIZE,
+    OV9_HOOK_SITES,
     OVERLAY_PATCHES,
 )
 from patcher.nitrofs import (
@@ -55,7 +56,6 @@ from patcher.translation_fixes import (
 from patcher.tutorial_fix import MAX_DIALOGUE_LINE_PX, MAX_SUB_HELP_PX, MAX_SUB_S1_PX
 
 EXPECTED_TUTORIAL_FILES = {
-    'data/event/tutorial_main_help.bin',
     'data/event/tutorial_sub_help.bin',
     'data/event/tutorial_sub_msg.bin',
     'data/msg/tutorial.mst',
@@ -175,11 +175,16 @@ def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> N
         from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs
 
         md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-        print('[OK] Patched ARM9 hook sites:')
+        print('[OK] Patched ARM9 & OV9 hook sites:')
         for name, (vaddr, _, _) in HOOK_SITES.items():
             off = vaddr - arm9_ram
             ins = next(md.disasm(arm9[off : off + 4], vaddr))
-            print(f'     {name:10s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
+            print(f'     ARM9  {name:26s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
+        for name, (ov_id, vaddr, _, _) in OV9_HOOK_SITES.items():
+            ram_addr, _, f_start, _ = ov9_entries[ov_id]
+            rom_pos = f_start + (vaddr - ram_addr)
+            ins = next(md.disasm(out[rom_pos : rom_pos + 4], vaddr))
+            print(f'     OV9_{ov_id} {name:26s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
     except ImportError:
         print('[INFO] Skipping hook disassembly (capstone not installed).')
 

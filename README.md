@@ -13,21 +13,24 @@ Fixes all text overflow issues in the Tutorial / Explanation NPC across every me
 
 See [docs/TUTORIAL_CHANGES.md](docs/TUTORIAL_CHANGES.md) for the complete breakdown.
 
-### 2. Native 60 FPS Battle 2x Speed (Hold `R`, Zero Glitches, 1x Music)
-SaGa 2 natively runs at **30 FPS** (`vblanks_per_frame = 2` in `ARM9 @ 0x02000CFC`), while the engine itself is already 100% 60 FPS-safe (vanilla credits & title dynamically call `Clock_SetVBlanksPerFrame(1)`). This mod installs a single 4-byte `BL` hook on `Clock_StepFrame` (`ARM9 @ 0x02000D3A`) running in zero-wait-state ITCM (`0x01FFDE00`, 0 bytes BSS):
-- **Hold `R` during battle** (`scene_id == 3`) to step the frame clock by **1 VBlank instead of 2** — unlocking **exact 2.0x speed at butter-smooth native 60 FPS**.
-- **Release `R`** to return instantaneously to **30 FPS (1x speed)**.
+### 2. Native 60 FPS Fast-Forward (Hold `R` in Battle / Hold `B` in Field, Zero Glitches, 1x Music)
+SaGa 2 natively runs at **30 FPS** (`vblanks_per_frame = 2` in `ARM9 @ 0x02000CFC`), while the engine itself is already 100% 60 FPS-safe (vanilla credits & title dynamically call `Clock_SetVBlanksPerFrame(1)`). This mod installs a 4-byte `BL` hook on `Clock_StepFrame` (`ARM9 @ 0x02000D3A`) running in zero-wait-state ITCM (`0x01FFDE00`, 0 bytes BSS):
+- **Hold `R` during Battle** (`scene_id == 3`) or **Hold `B` in Field / Dungeons / Towns** (`scene_id == 2`) to step the frame clock by **1 VBlank instead of 2** — unlocking **exact 2.0x speed at butter-smooth native 60 FPS**.
+- **Replaces Field `B` slow-walk (`OV9_2 @ 0x02146640`):** holding `B` while moving in Field no longer enables slow-walk, so you run at full speed in 60 FPS (2x), while `B` = Cancel in dialogues, shops, Camp, Title, and Battle (plus Battle's native animation cut) remains untouched.
+- **Release `R` / `B`** to return instantaneously to **30 FPS (1x speed)**.
 - **Zero visual bugs & zero model flicker** — every frame executes its complete VBlank-synced 2D/3D/OAM/DMA/SwapBuffers pipeline cleanly (no headless ticks, no GX opcode filtering, no mid-scanout resets).
-- **Keeps all animations intact** — completely separate from the game's built-in `B`-button animation cut/skip.
 - **1x BGM & accurate play-time clock** — ARM7 drives BGM/SFX tempo independently on hardware timers, and `play_time_ticks` steps by `+1` at 60 Hz (`60 ticks/sec` real-time).
 - **Safety guards** — automatically disabled during Wireless/Multiplayer and when holding the soft-reset combo (`L + R + START + SELECT`).
 
-### 3. Faster Menus, Fades & Loading Screens
-Eliminates every major artificial bottleneck when opening/closing menus, entering/exiting houses, and switching scenes:
-- **Auto-60 FPS Loading Transitions (`0x01FFDE00`):** automatically runs the engine at **60 FPS (2x)** during scene transitions (`active_scene == NULL`), active async file streaming (`g_async_active_count != 0`), and full-black/full-white loading screens (when both screens are solid black `0x8010` or white `0x4010`), cutting every multi-state scene/menu/map init in half.
+### 3. Faster Menus, Fades, Loading Screens & 2x Enemy Draw Distance
+Eliminates artificial stalls and extends field enemy visibility without changing gameplay balance:
+- **Ultra-fast Field <-> Camp menu open/close (Approach 3):**
+  - **Deterministic 60 FPS during transitions:** `fast_60fps_hook` automatically runs at native 60 FPS strictly during scene-swap frames (`app->active_scene == NULL`), Field init/load/exit states (`0x00124F80..0x00124F83`, `0x00124FE4..0x00124FE7`), and Camp init/load/exit states (`0x00155CC0..0x00155CC4`, `0x00155DEF..0x00155DF1`) — returning immediately to 30 FPS the instant active gameplay or menu control begins.
+  - **1-frame Field <-> Camp fades (`OV9_2 @ 0x0214C9B6, 0x02148E80` + `OV9_0 @ 0x0213F104, 0x02149504`):** reduces Field/Camp open & close fade durations from 8–15 frames down to 1 frame (16.7 ms at 60 FPS).
+- **2x Field Enemy Symbol Draw Distance (4x visible ground area, 100% vanilla respawn):** raises default symbol draw distance from `400` -> `800` units (`SymbolInfo::ctor @ 0x020571BE`, `SymbolInfo::Reset @ 0x0205725A`, `OV9_2 @ 0x02142672/82/92`) and scales script-specified positive distances 2x via `scale_draw_dist` (`ARM9 @ 0x0203B1BC`, preserving `-1` unlimited). Defeated enemies (`state == 8`) are decoupled via `sym_dist_check` (`OV9_2 @ 0x02142606`) so their respawn distance (`400` / vanilla), enemy aggro radius, and collision radius all remain 100% vanilla.
 - **Removed 10 KB/tick async file-read throttle (`ARM9 @ 0x0210AE38` + `OV9_4 @ 0x0214337C, 0x0214340C`):** raised the `CMemoryFile` / `CNarcFile` async read budget from **`10 KB/tick`** to **`640 KB/tick`**, AND patched both Title Screen (`OV9_4`) destructors that otherwise overwrote `0x0210AE38` right back to `10 KB/tick` as soon as you loaded your save.
 - **Removed 5 KB/tick split-file throttle (`ARM9 @ 0x02073C3C`):** raised `CSplitMemoryFile` chunk size from **`5 KB/tick`** (`5 << 10`) to **`320 KB/tick`** (`5 << 16`, 64x faster).
-- **Removed house/map door SFX blocking stall (`OV9_2 @ 0x0214C9F4, 0x0214CA02`):** stops Field warps from idling on a black screen waiting for door/stairs sound effects to finish before starting to load the destination map (ARM7 finishes playing the SFX cleanly while the new map loads).
+- **Removed house/map door SFX blocking stall (`OV9_2 @ 0x0214C9F4, 0x0214CA02`):** stops Field warps from idling on a black screen waiting for door/stairs sound effects to finish before loading the destination map (Field's destructor cleanly stops SE channels 3–11 before unloading the sound bank, cutting the door SE short cleanly with zero ARM7 audio risk).
 - **Sliding menu windows (4x faster):** reduces default open/close slide duration from **4 frames -> 1 frame** in both base sliding window classes (`0x020A3B7C` & `0x020A42B0`).
 - **Screen & blend fades (4x faster):** speeds up `Fade::Start` (`0x02042C48`), `Fade::StartIfDifferent` (`0x02042C9E`), and `BlendFade::Start` (`0x02042E60`) while preserving smooth interpolation.
 
