@@ -75,7 +75,11 @@ def _format_options_summary(options: PatchOptions) -> str:
             if options.enemy_draw_distance_enabled
             else '  enemy_draw_distance    : OFF (1.0x vanilla)'
         ),
-        f'  compact_minimap_dot    : {"ON (4 px diameter)" if options.compact_minimap_enemy_dot else "OFF (8 px vanilla)"}',
+        (
+            f'  minimap_enemy_dot_size : {options.minimap_enemy_dot_size} px'
+            if options.minimap_enemy_dot_enabled
+            else '  minimap_enemy_dot_size : 8 px (vanilla/off)'
+        ),
     ]
     return '\n'.join(lines)
 
@@ -146,11 +150,17 @@ def patch_rom_bytes(
     elif verbose:
         print('\n[2/4] EN v2.12 translation bug fixes: SKIPPED (disabled in config)')
 
-    # 2b. Compact 4 px minimap enemy marker sprite (Eye of Truth)
-    if options.compact_minimap_enemy_dot:
-        patched_files[MINIMAP_MARK_FILE] = patch_minimap_enemy_dot(read_nfs(MINIMAP_MARK_FILE))
+    # 2b. Configurable minimap enemy marker sprite (Eye of Truth)
+    if options.minimap_enemy_dot_enabled:
+        patched_files[MINIMAP_MARK_FILE] = patch_minimap_enemy_dot(
+            read_nfs(MINIMAP_MARK_FILE),
+            options.minimap_enemy_dot_size,
+        )
         if verbose:
-            print(f'\n[2b] Compact 4 px minimap enemy dot: patched {MINIMAP_MARK_FILE} Cell 15 (8 px -> 4 px).')
+            print(
+                f'\n[2b] Minimap enemy dot: patched {MINIMAP_MARK_FILE} Cell 15 '
+                f'(8 px -> {options.minimap_enemy_dot_size} px).'
+            )
 
     # 3. Assemble ITCM payload (only if any ITCM-dependent option is enabled)
     patch_base = 0

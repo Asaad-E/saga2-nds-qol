@@ -1,48 +1,106 @@
-"""Compact 4 px minimap enemy marker patch for SaGa 2 (NDS, EN v2.12).
+"""Configurable minimap enemy marker dot size patch for SaGa 2 (NDS, EN v2.12).
 
 Patches Cell 15 (Anim 15, tile 60, 8x8 8bpp) in `data/menu/cel/mark.NCGR`,
-which is the Eye of Truth / minimap enemy indicator sprite, from an 8 px
-diameter circle down to a crisp centered 4 px diameter glowing dot using the
-exact existing palette indices (3 = dark outline, 7 = red-orange, 8 = orange,
-9 = yellow highlight).
+which is the Eye of Truth / minimap enemy indicator sprite, to any pixel
+diameter from 1 px to 8 px (8 = vanilla / untouched) using the exact existing
+palette indices (3 = dark outline, 7 = red-orange, 8 = orange, 9 = yellow).
 """
 
 from __future__ import annotations
 
 MINIMAP_MARK_FILE = 'data/menu/cel/mark.NCGR'
 ENEMY_DOT_TILE_OFFSET = 0x0F30  # RAHC pixel data (0x30) + tile 60 * 64 B (8bpp)
-
-# Vanilla 8x8 enemy marker (Cell 15, 8 px diameter)
-VANILLA_ENEMY_DOT_8X8 = bytes(
-    [
-        0, 0, 3, 3, 3, 3, 0, 0,
-        0, 3, 7, 7, 7, 7, 3, 0,
-        3, 7, 7, 8, 8, 7, 7, 3,
-        3, 7, 8, 9, 9, 8, 7, 3,
-        3, 7, 8, 9, 9, 8, 7, 3,
-        3, 7, 7, 8, 8, 7, 7, 3,
-        0, 3, 7, 7, 7, 7, 3, 0,
-        0, 0, 3, 3, 3, 3, 0, 0,
-    ]
-)
-
-# Compact centered 4 px diameter enemy marker (cols 2..5, rows 2..5)
-COMPACT_ENEMY_DOT_4PX = bytes(
-    [
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 3, 3, 0, 0, 0,
-        0, 0, 3, 7, 8, 3, 0, 0,
-        0, 0, 3, 8, 9, 3, 0, 0,
-        0, 0, 0, 3, 3, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0,
-    ]
-)
+VANILLA_ENEMY_DOT_SIZE = 8
 
 
-def patch_minimap_enemy_dot(ncgr_bytes: bytes) -> bytes:
-    """Replace Cell 15 in `data/menu/cel/mark.NCGR` with the 4 px diameter dot."""
+def _encode_8x8_8bpp(rows: list[str]) -> bytes:
+    assert len(rows) == 8 and all(len(r) == 8 for r in rows)
+    return bytes(0 if ch == '.' else int(ch, 16) for row in rows for ch in row)
+
+
+def _center_pattern_8x8(pattern: list[str]) -> bytes:
+    """Center a `d x d` pixel-art pattern inside an 8x8 8bpp tile."""
+    h = len(pattern)
+    w = len(pattern[0])
+    top = (8 - h) // 2
+    left = (8 - w) // 2
+    rows = ['.' * 8 for _ in range(8)]
+    for r, line in enumerate(pattern):
+        row = ['.'] * 8
+        for c, ch in enumerate(line):
+            row[left + c] = ch
+        rows[top + r] = ''.join(row)
+    return _encode_8x8_8bpp(rows)
+
+
+# Handcrafted centered pixel-art patterns for diameters 1..8 px
+DOT_PATTERNS_8X8: dict[int, list[str]] = {
+    1: [
+        '7',
+    ],
+    2: [
+        '78',
+        '89',
+    ],
+    3: [
+        '373',
+        '797',
+        '373',
+    ],
+    4: [
+        '.33.',
+        '3783',
+        '3893',
+        '.33.',
+    ],
+    5: [
+        '.333.',
+        '37773',
+        '37983',
+        '37873',
+        '.333.',
+    ],
+    6: [
+        '.3333.',
+        '377773',
+        '378973',
+        '379873',
+        '377773',
+        '.3333.',
+    ],
+    7: [
+        '..333..',
+        '.37773.',
+        '3778773',
+        '3789873',
+        '3778773',
+        '.37773.',
+        '..333..',
+    ],
+    8: [
+        '..3333..',
+        '.377773.',
+        '37788773',
+        '37899873',
+        '37899873',
+        '37788773',
+        '.377773.',
+        '..3333..',
+    ],
+}
+
+VANILLA_ENEMY_DOT_8X8 = _center_pattern_8x8(DOT_PATTERNS_8X8[VANILLA_ENEMY_DOT_SIZE])
+
+
+def build_enemy_dot_tile(diameter_px: int) -> bytes:
+    """Return the 64-byte 8x8 8bpp tile for the given enemy dot diameter (1..8 px)."""
+    if diameter_px not in DOT_PATTERNS_8X8:
+        raise ValueError(f'minimap_enemy_dot_size must be an integer 1..8, got {diameter_px!r}')
+    return _center_pattern_8x8(DOT_PATTERNS_8X8[diameter_px])
+
+
+def patch_minimap_enemy_dot(ncgr_bytes: bytes, diameter_px: int) -> bytes:
+    """Replace Cell 15 in `data/menu/cel/mark.NCGR` with a centered `diameter_px` dot."""
     actual = ncgr_bytes[ENEMY_DOT_TILE_OFFSET : ENEMY_DOT_TILE_OFFSET + 64]
     if actual != VANILLA_ENEMY_DOT_8X8:
         raise ValueError(
@@ -50,5 +108,5 @@ def patch_minimap_enemy_dot(ncgr_bytes: bytes) -> bytes:
             f'got {actual[:16].hex()}...'
         )
     buf = bytearray(ncgr_bytes)
-    buf[ENEMY_DOT_TILE_OFFSET : ENEMY_DOT_TILE_OFFSET + 64] = COMPACT_ENEMY_DOT_4PX
+    buf[ENEMY_DOT_TILE_OFFSET : ENEMY_DOT_TILE_OFFSET + 64] = build_enemy_dot_tile(diameter_px)
     return bytes(buf)

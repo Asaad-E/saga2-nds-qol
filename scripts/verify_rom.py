@@ -43,10 +43,9 @@ from patcher.battle_2x_asm import (
 )
 from patcher.config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
 from patcher.minimap_fix import (
-    COMPACT_ENEMY_DOT_4PX,
     ENEMY_DOT_TILE_OFFSET,
     MINIMAP_MARK_FILE,
-    VANILLA_ENEMY_DOT_8X8,
+    build_enemy_dot_tile,
 )
 from patcher.nitrofs import (
     crc16_nds,
@@ -146,7 +145,7 @@ def verify(
             | {k for k in files if k.endswith('.mst') and k != 'data/msg/tutorial.mst'}
         )
         required_names |= set(DCPB_SLOT_FIXES) | set(MSB_SLOT_FIXES) | set(DNGC_FIXES) | set(DMST_TEXT_FIXES)
-    if options.compact_minimap_enemy_dot:
+    if options.minimap_enemy_dot_enabled:
         allowed_names.add(MINIMAP_MARK_FILE)
         required_names.add(MINIMAP_MARK_FILE)
 
@@ -275,13 +274,14 @@ def verify(
     # 4d. Verify minimap enemy dot sprite (Cell 15 of data/menu/cel/mark.NCGR)
     mark_ncgr = read_nfs(MINIMAP_MARK_FILE)
     actual_dot = mark_ncgr[ENEMY_DOT_TILE_OFFSET : ENEMY_DOT_TILE_OFFSET + 64]
-    expected_dot = COMPACT_ENEMY_DOT_4PX if options.compact_minimap_enemy_dot else VANILLA_ENEMY_DOT_8X8
+    expected_dot = build_enemy_dot_tile(options.minimap_enemy_dot_size)
     assert actual_dot == expected_dot, (
-        f'{MINIMAP_MARK_FILE} Cell 15 mismatch (compact={options.compact_minimap_enemy_dot})!'
+        f'{MINIMAP_MARK_FILE} Cell 15 mismatch (size={options.minimap_enemy_dot_size}px)!'
     )
     print(
         f'[OK] Minimap enemy dot ({MINIMAP_MARK_FILE} Cell 15) verified: '
-        f'{"4 px compact" if options.compact_minimap_enemy_dot else "8 px vanilla"}.'
+        f'{options.minimap_enemy_dot_size} px'
+        f'{" (vanilla)" if not options.minimap_enemy_dot_enabled else ""}.'
     )
 
     # 5. Read back Tutorial NPC text files and check pixel widths (if enabled)
