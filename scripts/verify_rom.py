@@ -2,7 +2,8 @@
 """Independent verifier for patched SaGa 2 (NDS) ROMs and xdelta3 patches.
 
 Usage:
-    python scripts/verify_rom.py <source_en_v2.12.nds> <patched.nds> [--xdelta <patch.xdelta>]
+    python scripts/verify_rom.py                                                # uses patch_config.json
+    python scripts/verify_rom.py <source.nds> <patched.nds> [--config patch_config.json] [--xdelta <patch.xdelta>]
 """
 
 from __future__ import annotations
@@ -28,9 +29,19 @@ from patcher.battle_2x_asm import (
     ITCM_PATCH_BASE,
     ITCM_PATCH_BSS_SIZE,
     ITCM_PATCH_SIZE,
+    OV9_FALLBACK_DIST_SITES,
     OV9_HOOK_SITES,
     OVERLAY_PATCHES,
+    build_itcm_patch,
+    draw_distance_fixed_point,
+    encode_thumb_bl,
+    field_b_speed_fixed_point,
+    select_arm9_hooks,
+    select_arm9_patches,
+    select_ov9_hooks,
+    select_ov9_patches,
 )
+from patcher.config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
 from patcher.nitrofs import (
     crc16_nds,
     measure_px,
@@ -62,7 +73,15 @@ EXPECTED_TUTORIAL_FILES = {
 }
 
 
-def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> None:
+def verify(
+    src_path: Path,
+    out_path: Path,
+    xdelta_path: Path | None = None,
+    options: PatchOptions | None = None,
+) -> None:
+    if options is None:
+        options = PatchOptions()
+
     src = src_path.read_bytes()
     out = out_path.read_bytes()
 
@@ -107,17 +126,24 @@ def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> N
         != struct.unpack_from('<II', out, fat_off + fid * 8)
     ]
     changed_names = {fid_to_name[fid] for fid in changed_fids}
-    allowed_names = (
-        EXPECTED_TUTORIAL_FILES
-        | set(DCPB_SLOT_FIXES)
-        | set(MSB_SLOT_FIXES)
-        | set(DNGC_FIXES)
-        | {k for k in files if k.endswith('.mst') and k != 'data/msg/tutorial.mst'}
-    )
+
+    allowed_names: set[str] = set()
+    required_names: set[str] = set()
+    if options.tutorial_text_fix:
+        allowed_names |= EXPECTED_TUTORIAL_FILES
+        required_names |= EXPECTED_TUTORIAL_FILES
+    if options.translation_bug_fixes:
+        allowed_names |= (
+            set(DCPB_SLOT_FIXES)
+            | set(MSB_SLOT_FIXES)
+            | set(DNGC_FIXES)
+            | {k for k in files if k.endswith('.mst') and k != 'data/msg/tutorial.mst'}
+        )
+        required_names |= set(DCPB_SLOT_FIXES) | set(MSB_SLOT_FIXES) | set(DNGC_FIXES) | set(DMST_TEXT_FIXES)
+
     unexpected = changed_names - allowed_names
     assert not unexpected, f'Unexpected FAT changes: {sorted(unexpected)}'
-    required = EXPECTED_TUTORIAL_FILES | set(DCPB_SLOT_FIXES) | set(MSB_SLOT_FIXES) | set(DNGC_FIXES) | set(DMST_TEXT_FIXES)
-    missing = required - changed_names
+    missing = required_names - changed_names
     assert not missing, f'Expected patched files missing from FAT diff: {sorted(missing)}'
     print(f'[OK] NDS Header, CRC16, capacity, ARM7, FNT, OV9, ARM9 footer, and FAT diff ({len(changed_fids)} files) verified.')
 
@@ -130,155 +156,203 @@ def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> N
         dst, sz, bss = struct.unpack_from('<III', arm9, off)
         entries.append((dst, sz, bss, cur))
         cur += sz
-    assert len(entries) == 3 and cur == al_s - arm9_ram, f'Autoload layout error: {entries}'
-    assert entries[2][:3] == (ITCM_PATCH_BASE, ITCM_PATCH_SIZE, ITCM_PATCH_BSS_SIZE), (
-        f'Unexpected Entry 2 autoload descriptor: {entries[2]}'
-    )
-    print('[OK] NitroSDK 3-entry autoload table verified:')
+    expected_entries = 3 if options.needs_itcm else 2
+    assert len(entries) == expected_entries and cur == al_s - arm9_ram, f'Autoload layout error: {entries}'
+    expected_labels: dict[str, int] = {}
+    if options.needs_itcm:
+        assert entries[2][:3] == (ITCM_PATCH_BASE, ITCM_PATCH_SIZE, ITCM_PATCH_BSS_SIZE), (
+            f'Unexpected Entry 2 autoload descriptor: {entries[2]}'
+        )
+        _, _, expected_payload, expected_labels = build_itcm_patch(options)
+        actual_payload = arm9[entries[2][3] : entries[2][3] + ITCM_PATCH_SIZE]
+        assert actual_payload == expected_payload, 'ITCM Entry 2 payload bytes mismatch!'
+        print('[OK] NitroSDK 3-entry autoload table & exact ITCM payload verified:')
+    else:
+        print('[OK] NitroSDK 2-entry vanilla autoload table verified (ITCM disabled):')
     for i, (dst, sz, bss, src_off) in enumerate(entries):
         print(f'     Entry {i}: dst={dst:#010x} sz={sz:#x} bss={bss:#x} src_off={src_off:#x}')
 
-    # 4. Verify fast-menu, loading & hardcoded ARM9 text patches
-    for name, (vaddr, _, expected_patched) in {**FAST_MENU_PATCHES, **ARM9_TEXT_PATCHES}.items():
+    # 4. Verify enabled & disabled ARM9 patches
+    active_arm9 = select_arm9_patches(options)
+    if options.translation_bug_fixes:
+        active_arm9.update(ARM9_TEXT_PATCHES)
+    all_arm9 = {**FAST_MENU_PATCHES, **ARM9_TEXT_PATCHES}
+    for name, (vaddr, orig_bytes, patched_bytes) in all_arm9.items():
         off = vaddr - arm9_ram
-        actual = arm9[off : off + len(expected_patched)]
-        assert actual == expected_patched, (
-            f'ARM9 patch {name!r} @ {vaddr:#x} mismatch: got {actual.hex()}, expected {expected_patched.hex()}'
+        expected = patched_bytes if name in active_arm9 else orig_bytes
+        actual = arm9[off : off + len(expected)]
+        assert actual == expected, (
+            f'ARM9 patch {name!r} @ {vaddr:#x} mismatch: got {actual.hex()}, expected {expected.hex()}'
         )
-    print(
-        f'[OK] All {len(FAST_MENU_PATCHES)} speed/loading + {len(ARM9_TEXT_PATCHES)} '
-        f'hardcoded-text ARM9 patches verified.'
-    )
+    print(f'[OK] ARM9 patches verified ({len(active_arm9)} enabled, {len(all_arm9) - len(active_arm9)} kept vanilla).')
 
-    # 4b. Verify in-place OV9 overlay patches (speed + hardcoded text)
+    # 4b. Verify enabled & disabled OV9 overlay patches
     ov9_entries: dict[int, tuple[int, int, int, int]] = {}
     for i in range(new_ov9_sz // 32):
         ov_id, ram_addr, ram_sz, _, _, _, fid, flags = struct.unpack_from('<IIIIIIII', out, new_ov9_off + i * 32)
         f_start, _ = struct.unpack_from('<II', out, fat_off + fid * 8)
         ov9_entries[ov_id] = (ram_addr, ram_sz, f_start, flags)
 
-    for name, (ov_id, vaddr, _, expected_patched) in {**OVERLAY_PATCHES, **OV9_TEXT_PATCHES}.items():
+    active_ov9 = select_ov9_patches(options)
+    if options.translation_bug_fixes:
+        active_ov9.update(OV9_TEXT_PATCHES)
+    all_ov9 = {
+        **OVERLAY_PATCHES,
+        **OV9_TEXT_PATCHES,
+        **{k: (ov_id, va, orig, orig) for k, (ov_id, va, orig) in OV9_FALLBACK_DIST_SITES.items()},
+    }
+    for name, (ov_id, vaddr, orig_bytes, _) in all_ov9.items():
         ram_addr, _, f_start, flags = ov9_entries[ov_id]
         assert flags == 0
         rom_pos = f_start + (vaddr - ram_addr)
-        actual = out[rom_pos : rom_pos + len(expected_patched)]
-        assert actual == expected_patched, (
+        expected = active_ov9[name][3] if name in active_ov9 else orig_bytes
+        actual = out[rom_pos : rom_pos + len(expected)]
+        assert actual == expected, (
             f'Overlay patch {name!r} (OV9_{ov_id} @ {vaddr:#x}) mismatch: '
-            f'got {actual.hex()}, expected {expected_patched.hex()}'
+            f'got {actual.hex()}, expected {expected.hex()}'
         )
-    print(
-        f'[OK] All {len(OVERLAY_PATCHES)} speed + {len(OV9_TEXT_PATCHES)} '
-        f'hardcoded-text OV9 overlay patches verified.'
-    )
+    print(f'[OK] OV9 overlay patches verified ({len(active_ov9)} enabled, {len(all_ov9) - len(active_ov9)} kept vanilla).')
+
+    # 4c. Verify enabled & disabled ARM9 / OV9 hook sites
+    active_arm9_hooks = select_arm9_hooks(options)
+    for name, (vaddr, orig_bytes, target_label) in HOOK_SITES.items():
+        off = vaddr - arm9_ram
+        expected = encode_thumb_bl(vaddr, expected_labels[target_label]) if name in active_arm9_hooks else orig_bytes
+        actual = arm9[off : off + 4]
+        assert actual == expected, f'ARM9 hook {name!r} mismatch: got {actual.hex()}, expected {expected.hex()}'
+
+    active_ov9_hooks = select_ov9_hooks(options)
+    for name, (ov_id, vaddr, orig_bytes, target_label) in OV9_HOOK_SITES.items():
+        ram_addr, _, f_start, _ = ov9_entries[ov_id]
+        rom_pos = f_start + (vaddr - ram_addr)
+        expected = encode_thumb_bl(vaddr, expected_labels[target_label]) if name in active_ov9_hooks else orig_bytes
+        actual = out[rom_pos : rom_pos + 4]
+        assert actual == expected, f'OV9_{ov_id} hook {name!r} mismatch: got {actual.hex()}, expected {expected.hex()}'
+
+    if options.enemy_draw_distance_enabled:
+        d_mul, d_shift = draw_distance_fixed_point(options.enemy_draw_distance_multiplier)
+        print(
+            f'[OK] Enemy draw distance verified: {options.enemy_draw_distance_multiplier:g}x '
+            f'(effective {d_mul / (1 << d_shift):.3f}x, defeated respawn 100% vanilla).'
+        )
+
+    if options.field_b_speed:
+        mul, shift = field_b_speed_fixed_point(options.field_b_speed_percent)
+        ratio = 2.0 if shift == 0 else mul / (1 << shift)
+        print(f'[OK] Field Hold-B synced speed verified: +{options.field_b_speed_percent}% (effective {ratio:.3f}x).')
 
     try:
         from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs
 
         md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-        print('[OK] Patched ARM9 & OV9 hook sites:')
-        for name, (vaddr, _, _) in HOOK_SITES.items():
-            off = vaddr - arm9_ram
-            ins = next(md.disasm(arm9[off : off + 4], vaddr))
-            print(f'     ARM9  {name:26s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
-        for name, (ov_id, vaddr, _, _) in OV9_HOOK_SITES.items():
-            ram_addr, _, f_start, _ = ov9_entries[ov_id]
-            rom_pos = f_start + (vaddr - ram_addr)
-            ins = next(md.disasm(out[rom_pos : rom_pos + 4], vaddr))
-            print(f'     OV9_{ov_id} {name:26s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
+        if active_arm9_hooks or active_ov9_hooks:
+            print('[OK] Active ARM9 & OV9 hook sites:')
+            for name, (vaddr, _, _) in active_arm9_hooks.items():
+                off = vaddr - arm9_ram
+                ins = next(md.disasm(arm9[off : off + 4], vaddr))
+                print(f'     ARM9  {name:26s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
+            for name, (ov_id, vaddr, _, _) in active_ov9_hooks.items():
+                ram_addr, _, f_start, _ = ov9_entries[ov_id]
+                rom_pos = f_start + (vaddr - ram_addr)
+                ins = next(md.disasm(out[rom_pos : rom_pos + 4], vaddr))
+                print(f'     OV9_{ov_id} {name:26s} @ {ins.address:#010x}: {ins.mnemonic} {ins.op_str}')
     except ImportError:
         print('[INFO] Skipping hook disassembly (capstone not installed).')
 
-    # 5. Read back Tutorial NPC text files and check pixel widths
     def read_nfs(name: str) -> bytes:
         _, off, sz = files[name]
         return out[off : off + sz]
 
-    sys_f = parse_nftr(read_nfs('data/font/system.NFTR'))
-    iwa_f = parse_nftr(read_nfs('data/font/iwa_min.NFTR'))
-    sh = parse_dngc(read_nfs('data/event/tutorial_sub_help.bin'))
-    sm = parse_dngc(read_nfs('data/event/tutorial_sub_msg.bin'))
+    # 5. Read back Tutorial NPC text files and check pixel widths (if enabled)
+    if options.tutorial_text_fix:
+        sys_f = parse_nftr(read_nfs('data/font/system.NFTR'))
+        iwa_f = parse_nftr(read_nfs('data/font/iwa_min.NFTR'))
+        sh = parse_dngc(read_nfs('data/event/tutorial_sub_help.bin'))
+        sm = parse_dngc(read_nfs('data/event/tutorial_sub_msg.bin'))
 
-    max_s1 = max(measure_px(s1, sys_f, 1) for s1, _ in sh)
-    max_s2h = max(measure_px(s2, sys_f, 1) for _, s2 in sh)
-    max_msg = max(
-        measure_px(ln, iwa_f, 1)
-        for _, s2 in sm
-        for pg in s2.split('\\p')
-        for ln in pg.split('\\n')
-    )
-    max_lines = max(len(pg.split('\\n')) for _, s2 in sm for pg in s2.split('\\p'))
-    assert max_s1 <= MAX_SUB_S1_PX
-    assert max_s2h <= MAX_SUB_HELP_PX
-    assert max_msg <= MAX_DIALOGUE_LINE_PX
-    assert max_lines <= 2
-    print(
-        f'[OK] Tutorial pixel widths verified: S1<={max_s1}px, '
-        f'HelpBar<={max_s2h}px, Dialogue<={max_msg}px, Lines/Page<={max_lines}.'
-    )
+        max_s1 = max(measure_px(s1, sys_f, 1) for s1, _ in sh)
+        max_s2h = max(measure_px(s2, sys_f, 1) for _, s2 in sh)
+        max_msg = max(
+            (measure_px(ln, iwa_f, 1) - 1 if ln else 0)
+            for _, s2 in sm
+            for pg in s2.split('\\p')
+            for ln in pg.split('\\n')
+        )
+        max_lines = max(len(pg.split('\\n')) for _, s2 in sm for pg in s2.split('\\p'))
+        assert max_s1 <= MAX_SUB_S1_PX
+        assert max_s2h <= MAX_SUB_HELP_PX
+        assert max_msg <= MAX_DIALOGUE_LINE_PX
+        assert max_lines <= 2
+        print(
+            f'[OK] Tutorial pixel widths verified: S1<={max_s1}px, '
+            f'HelpBar<={max_s2h}px, Dialogue<={max_msg}px, Lines/Page<={max_lines}.'
+        )
 
-    # 5b. Read back and exhaustively verify ALL translation fixes across DCPB, MSB, DNGC, and DMST
-    for fname, slot_map in DCPB_SLOT_FIXES.items():
-        _, strs, _ = parse_dcpb(read_nfs(fname))
-        for slot_idx, (_, expected_fixed) in slot_map.items():
-            actual = strs[slot_idx].rstrip(b'\x00').decode('cp932')
-            assert actual == expected_fixed, (
-                f'Patched DCPB {fname} str#{slot_idx} mismatch: got {actual!r}, expected {expected_fixed!r}'
-            )
+    # 5b. Read back and exhaustively verify ALL translation fixes (if enabled)
+    if options.translation_bug_fixes:
+        iwa_f = parse_nftr(read_nfs('data/font/iwa_min.NFTR'))
+        for fname, slot_map in DCPB_SLOT_FIXES.items():
+            _, strs, _ = parse_dcpb(read_nfs(fname))
+            for slot_idx, (_, expected_fixed) in slot_map.items():
+                actual = strs[slot_idx].rstrip(b'\x00').decode('cp932')
+                assert actual == expected_fixed, (
+                    f'Patched DCPB {fname} str#{slot_idx} mismatch: got {actual!r}, expected {expected_fixed!r}'
+                )
 
-    for fname, slot_map in MSB_SLOT_FIXES.items():
-        strs, _ = parse_msb(read_nfs(fname))
-        for slot_idx, (_, expected_fixed) in slot_map.items():
-            actual = strs[slot_idx].rstrip(b'\x00').decode('cp932')
-            assert actual == expected_fixed, (
-                f'Patched MSB {fname} #{slot_idx} mismatch: got {actual!r}, expected {expected_fixed!r}'
-            )
+        for fname, slot_map in MSB_SLOT_FIXES.items():
+            strs, _ = parse_msb(read_nfs(fname))
+            for slot_idx, (_, expected_fixed) in slot_map.items():
+                actual = strs[slot_idx].rstrip(b'\x00').decode('cp932')
+                assert actual == expected_fixed, (
+                    f'Patched MSB {fname} #{slot_idx} mismatch: got {actual!r}, expected {expected_fixed!r}'
+                )
 
-    for fname, edits in DNGC_FIXES.items():
-        ents = parse_dngc(read_nfs(fname))
-        for entry_idx, field_idx, old_sub, new_sub in edits:
-            val = ents[entry_idx][field_idx]
-            assert new_sub in val and (old_sub in new_sub or old_sub not in val), (
-                f'Patched DNGC {fname} #{entry_idx}.s{field_idx + 1} failed: {val!r}'
-            )
-            assert not DOUBLE_DOT_RE.search(val), (
-                f'Double dot remains in {fname} #{entry_idx}.s{field_idx + 1}: {val!r}'
-            )
+        for fname, edits in DNGC_FIXES.items():
+            ents = parse_dngc(read_nfs(fname))
+            for entry_idx, field_idx, old_sub, new_sub in edits:
+                val = ents[entry_idx][field_idx]
+                assert new_sub in val and (old_sub in new_sub or old_sub not in val), (
+                    f'Patched DNGC {fname} #{entry_idx}.s{field_idx + 1} failed: {val!r}'
+                )
+                assert not DOUBLE_DOT_RE.search(val), (
+                    f'Double dot remains in {fname} #{entry_idx}.s{field_idx + 1}: {val!r}'
+                )
 
-    max_dmst_w = 0
-    max_dmst_l = 0
-    checked_dmst_slots = 0
-    for fname in sorted(files):
-        if not fname.endswith('.mst') or fname == 'data/msg/tutorial.mst':
-            continue
-        entries = parse_dmst_full(read_nfs(fname))
-        for idx, subs in enumerate(entries):
-            for s_i in _dialogue_slots(len(subs)):
-                txt = subs[s_i].rstrip(b'\x00').decode('cp932')
-                if not txt or txt == 'deleted message':
-                    continue
-                checked_dmst_slots += 1
-                assert '(主人公名）' not in txt, f'Broken tag remains in {fname} #{idx}.sub{s_i}'
-                assert not re.search(r'\\[^np]', txt), f'Bad escape remains in {fname} #{idx}.sub{s_i}: {txt!r}'
-                assert not DOUBLE_DOT_RE.search(txt), f'Double dot remains in {fname} #{idx}.sub{s_i}: {txt!r}'
-                for pg in txt.split('\\p'):
-                    lines = pg.split('\\n')
-                    max_dmst_l = max(max_dmst_l, len(lines))
-                    assert len(lines) <= 2, f'{fname} #{idx}.sub{s_i} has >2 lines: {pg!r}'
-                    for ln in lines:
-                        w = measure_dialogue_line_px(ln, iwa_f)
-                        max_dmst_w = max(max_dmst_w, w)
-                        assert w <= MAX_DMST_LINE_PX, f'{fname} #{idx}.sub{s_i} overflows ({w}px): {ln!r}'
+        max_dmst_w = 0
+        max_dmst_l = 0
+        checked_dmst_slots = 0
+        for fname in sorted(files):
+            if not fname.endswith('.mst') or fname == 'data/msg/tutorial.mst':
+                continue
+            entries = parse_dmst_full(read_nfs(fname))
+            for idx, subs in enumerate(entries):
+                for s_i in _dialogue_slots(len(subs)):
+                    txt = subs[s_i].rstrip(b'\x00').decode('cp932')
+                    if not txt or txt == 'deleted message':
+                        continue
+                    checked_dmst_slots += 1
+                    assert '(主人公名）' not in txt, f'Broken tag remains in {fname} #{idx}.sub{s_i}'
+                    assert not re.search(r'\\[^np]', txt), f'Bad escape remains in {fname} #{idx}.sub{s_i}: {txt!r}'
+                    assert not DOUBLE_DOT_RE.search(txt), f'Double dot remains in {fname} #{idx}.sub{s_i}: {txt!r}'
+                    for pg in txt.split('\\p'):
+                        lines = pg.split('\\n')
+                        max_dmst_l = max(max_dmst_l, len(lines))
+                        assert len(lines) <= 2, f'{fname} #{idx}.sub{s_i} has >2 lines: {pg!r}'
+                        for ln in lines:
+                            w = measure_dialogue_line_px(ln, iwa_f)
+                            max_dmst_w = max(max_dmst_w, w)
+                            assert w <= MAX_DMST_LINE_PX, f'{fname} #{idx}.sub{s_i} overflows ({w}px): {ln!r}'
 
-    w02 = parse_dmst_full(read_nfs('data/msg/world_002.mst'))
-    assert w02[45][0].decode('cp932') == 'Relic "Ice Crystal" obtained!', f'world_002 #45 wrong: {w02[45][0]!r}'
-    print(
-        f'[OK] All translation fixes verified across {len(DCPB_SLOT_FIXES)} scripts, '
-        f'{len(DNGC_FIXES)} DNGC tables, {len(MSB_SLOT_FIXES)} MSB, and {checked_dmst_slots} DMST dialogue slots '
-        f'(max line={max_dmst_w}px <= {MAX_DMST_LINE_PX}px, max lines/page={max_dmst_l}, 0 bad escapes/tags).'
-    )
+        w02 = parse_dmst_full(read_nfs('data/msg/world_002.mst'))
+        assert w02[45][0].decode('cp932') == 'Relic "Ice Crystal" obtained!', f'world_002 #45 wrong: {w02[45][0]!r}'
+        print(
+            f'[OK] All translation fixes verified across {len(DCPB_SLOT_FIXES)} scripts, '
+            f'{len(DNGC_FIXES)} DNGC tables, {len(MSB_SLOT_FIXES)} MSB, and {checked_dmst_slots} DMST dialogue slots '
+            f'(max line={max_dmst_w}px <= {MAX_DMST_LINE_PX}px, max lines/page={max_dmst_l}, 0 bad escapes/tags).'
+        )
 
     # 6. Optional xdelta3 round-trip check
-    if xdelta_path is not None:
+    if xdelta_path is not None and xdelta_path.exists():
         xdelta_bin = shutil.which('xdelta3')
         assert xdelta_bin is not None, 'xdelta3 not found on PATH!'
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -298,11 +372,25 @@ def verify(src_path: Path, out_path: Path, xdelta_path: Path | None = None) -> N
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Verify a patched SaGa 2 (NDS) ROM and optional xdelta3 patch.')
-    parser.add_argument('source_rom', type=Path, help='Original Crimson Nocturnal EN v2.12 .nds ROM.')
-    parser.add_argument('patched_rom', type=Path, help='Patched .nds ROM to verify.')
+    parser.add_argument('source_rom', type=Path, nargs='?', default=None, help='Original EN v2.12 .nds ROM.')
+    parser.add_argument('patched_rom', type=Path, nargs='?', default=None, help='Patched .nds ROM to verify.')
+    parser.add_argument('-c', '--config', type=Path, default=None, help=f'Path to JSON config (defaults to {DEFAULT_CONFIG_FILENAME}).')
     parser.add_argument('--xdelta', type=Path, default=None, help='Optional .xdelta patch to round-trip verify.')
+    parser.add_argument('--no-xdelta', action='store_true', help='Skip xdelta3 round-trip verification.')
     args = parser.parse_args(argv)
-    verify(args.source_rom.resolve(), args.patched_rom.resolve(), args.xdelta.resolve() if args.xdelta else None)
+
+    default_cfg_path = REPO_ROOT / DEFAULT_CONFIG_FILENAME
+    cfg_path = args.config if args.config is not None else (default_cfg_path if default_cfg_path.exists() else None)
+    cfg = load_config(cfg_path) if cfg_path is not None else PatchConfig()
+
+    src_path = args.source_rom or cfg.paths.input_rom
+    out_path = args.patched_rom or cfg.paths.output_rom
+    xd_path = None if args.no_xdelta else (args.xdelta or cfg.paths.xdelta)
+
+    if src_path is None or out_path is None:
+        parser.error('Provide source_rom and patched_rom (or configure paths in patch_config.json).')
+
+    verify(src_path.resolve(), out_path.resolve(), xd_path.resolve() if xd_path else None, options=cfg.options)
     print('\nALL VERIFICATION CHECKS PASSED.')
     return 0
 

@@ -200,6 +200,15 @@ MSB_SLOT_FIXES: dict[str, dict[int, tuple[str, str]]] = {
             '%s⇔%s Relationship『%s%d』\u3000\u3000',
         ),
     },
+    # Shorten overflowing item-effect stat labels so every label fits inside the
+    # native JP 69 px stat-box limit (prevents 'SPRT RECOVERY×' / 'PERCENT RECOVERY' clipping).
+    'data/msg/btl_static_msg.msb': {
+        112: ('RECOVERY %3d', 'HEAL %3d'),
+        113: ('SPRT RECOVERY×%3d', 'SPRT HEAL×%3d'),
+        114: ('PERCENT RECOVERY %3d%', 'HEAL %3d%'),
+        115: ('EVASION %3d%', 'EVADE %3d%'),
+        116: ('AGL EVASION', 'AGL EVADE'),
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -266,7 +275,19 @@ DMST_TEXT_FIXES: dict[str, list[tuple[int, int | None, str, str]]] = {
     ],
     'data/msg/Sraim.mst': [
         (50, 0, 'WirelessTransmission', 'Wireless Transmission'),
+        (
+            50,
+            0,
+            "If you're still in one piece at the end of the \\nbattle, your team name will go back to what it was.",
+            "If you're still in one piece after battle,\\nyour team name will go back to what it was.",
+        ),
         (67, 0, 'WirelessTransmission', 'Wireless Transmission'),
+        (
+            67,
+            0,
+            "If you're still in one piece at the end of the \\nbattle, your team name will go back to what it was.",
+            "If you're still in one piece after battle,\\nyour team name will go back to what it was.",
+        ),
     ],
     'data/msg/System_msg.mst': [
         (17, 0, '"Solar Torch"', '"Sun Torch"'),
@@ -281,10 +302,36 @@ DMST_TEXT_FIXES: dict[str, list[tuple[int, int | None, str, str]]] = {
     'data/msg/SUBEVENT1.mst': [
         (43, None, 'somethingn', 'something'),
     ],
+    'data/msg/SUBEVENT2.mst': [
+        (
+            61,
+            None,
+            "Alright, when the next earthquake occurs, we'll \\nhave a contest to see who can run the farthest!",
+            "Alright, when the next earthquake hits,\\nwe'll see who can run the farthest!",
+        ),
+    ],
     'data/msg/SUBEVENT3.mst': [
         (9, 4, 'shiney', 'shiny'),
+        (
+            26,
+            0,
+            'That was the plan, but a lot of people come here,\\nand before I knew it, all this commotion started...',
+            'That was the plan, but lots of people came\\nand before I knew it, this commotion started...',
+        ),
         (37, 4, 'afterall...', 'after all...'),
         (54, 4, 'forlove', 'for love'),
+        (
+            58,
+            None,
+            "This is where that person lives that is waiting for\\nthe Guardian secrets we've been holding onto.",
+            "This is where the person waiting for the\\nGuardian secrets we've held onto lives.",
+        ),
+        (
+            58,
+            2,
+            'This is where that person lives that is waiting for\\nthe Guardian secrets we have been holding onto.',
+            'This is where the person waiting for the\\nGuardian secrets we have held onto lives.',
+        ),
         (89, 0, '"Flare Book"', '"Flare Tome"'),
     ],
     'data/msg/SUBEVENT4.mst': [
@@ -310,11 +357,31 @@ DMST_TEXT_FIXES: dict[str, list[tuple[int, int | None, str, str]]] = {
         (122, 0, 'hasnt', "hasn't"),
     ],
     'data/msg/SUBEVENT10.mst': [
-        # Grammar fix ('does exists' -> 'does exist') also prevents a 234 px line overflow
-        (2, 0, 'does exists', 'does exist'),
-        (8, 0, 'does exists', 'does exist'),
-        (14, 0, 'does exists', 'does exist'),
-        (21, 0, 'does exists', 'does exist'),
+        # Grammar fix ('does exists' -> 'does exist') + concise wording prevents 1-word orphan page
+        (
+            2,
+            0,
+            '... but there is a recent rumor among the villagers\\nthat such a thing does exists in this world.',
+            '...but a recent rumor among the villagers\\nsays such a thing does exist in this world.',
+        ),
+        (
+            8,
+            0,
+            '... but there is a recent rumor among the villagers\\nthat such a thing does exists in this world.',
+            '...but a recent rumor among the villagers\\nsays such a thing does exist in this world.',
+        ),
+        (
+            14,
+            0,
+            '... but there is a recent rumor among the villagers\\nthat such a thing does exists in this world.',
+            '...but a recent rumor among the villagers\\nsays such a thing does exist in this world.',
+        ),
+        (
+            21,
+            0,
+            '... but there is a recent rumor among the villagers\\nthat such a thing does exists in this world.',
+            '...but a recent rumor among the villagers\\nsays such a thing does exist in this world.',
+        ),
     ],
     'data/msg/SUBEVENT12.mst': [
         (30, 0, 'tranformed', 'transformed'),

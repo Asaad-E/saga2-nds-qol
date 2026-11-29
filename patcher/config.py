@@ -1,0 +1,132 @@
+"""JSON configuration loader and option schema for the SaGa 2 (NDS) patcher."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+DEFAULT_CONFIG_FILENAME = 'patch_config.json'
+
+
+@dataclass(frozen=True)
+class PatchOptions:
+    """Toggleable features for the SaGa 2 (EN v2.12) patcher."""
+
+    tutorial_text_fix: bool = True
+    translation_bug_fixes: bool = True
+    battle_r_60fps: bool = True
+    field_b_speed: bool = True
+    field_b_speed_percent: int = 30
+    fast_loading_60fps: bool = True
+    fast_menus_and_fades: bool = True
+    enemy_draw_distance_multiplier: float = 2.0
+
+    def __post_init__(self) -> None:
+        for name in (
+            'tutorial_text_fix',
+            'translation_bug_fixes',
+            'battle_r_60fps',
+            'field_b_speed',
+            'fast_loading_60fps',
+            'fast_menus_and_fades',
+        ):
+            val = getattr(self, name)
+            if not isinstance(val, bool):
+                raise ValueError(f'Option {name!r} must be a boolean (true/false), got {val!r}')
+        pct = self.field_b_speed_percent
+        if isinstance(pct, bool) or not isinstance(pct, int) or not (1 <= pct <= 200):
+            raise ValueError(
+                f"Option 'field_b_speed_percent' must be an integer between 1 and 200, got {pct!r}"
+            )
+        mult = self.enemy_draw_distance_multiplier
+        if isinstance(mult, bool) or not isinstance(mult, (int, float)) or not (1.0 <= float(mult) <= 8.0):
+            raise ValueError(
+                f"Option 'enemy_draw_distance_multiplier' must be a number between 1.0 and 8.0 "
+                f'(1.0 = vanilla/off), got {mult!r}'
+            )
+        object.__setattr__(self, 'enemy_draw_distance_multiplier', float(mult))
+
+    @property
+    def enemy_draw_distance_enabled(self) -> bool:
+        return self.enemy_draw_distance_multiplier > 1.0
+
+    @property
+    def needs_clock_hook(self) -> bool:
+        return self.battle_r_60fps or self.fast_loading_60fps
+
+    @property
+    def needs_itcm(self) -> bool:
+        return (
+            self.needs_clock_hook
+            or self.enemy_draw_distance_enabled
+            or self.field_b_speed
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class PatchPaths:
+    """Optional default file paths stored in patch_config.json."""
+
+    input_rom: Path | None = None
+    output_rom: Path | None = None
+    xdelta: Path | None = None
+
+
+@dataclass(frozen=True)
+class PatchConfig:
+    """Complete build configuration loaded from patch_config.json."""
+
+    options: PatchOptions = field(default_factory=PatchOptions)
+    paths: PatchPaths = field(default_factory=PatchPaths)
+    source_path: Path | None = None
+
+
+def _resolve_optional_path(raw: Any, base_dir: Path, field_name: str) -> Path | None:
+    if raw is None or raw == '':
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f'paths.{field_name} must be a string or null, got {raw!r}')
+    p = Path(raw)
+    return p if p.is_absolute() else (base_dir / p).resolve()
+
+
+def load_config(config_path: Path) -> PatchConfig:
+    """Load and validate a JSON patch configuration file."""
+    resolved = config_path.resolve()
+    data = json.loads(resolved.read_text(encoding='utf-8'))
+    if not isinstance(data, dict):
+        raise ValueError(f'Config file {resolved} must contain a JSON object at top level.')
+
+    # Support either {"options": {...}, "paths": {...}} or a flat options dict
+    raw_opts = data.get('options', data)
+    if not isinstance(raw_opts, dict):
+        raise ValueError(f"Config 'options' in {resolved} must be a JSON object.")
+
+    valid_opt_keys = set(PatchOptions.__dataclass_fields__.keys())
+    unknown_opts = {
+        k
+        for k in raw_opts
+        if k not in valid_opt_keys
+        and not k.startswith('_')
+        and ('options' in data or k != 'paths')
+    }
+    if unknown_opts:
+        raise ValueError(f'Unknown option key(s) in {resolved}: {sorted(unknown_opts)}')
+    filtered_opts = {k: v for k, v in raw_opts.items() if k in valid_opt_keys}
+    options = PatchOptions(**filtered_opts)
+
+    raw_paths = data.get('paths', {})
+    if not isinstance(raw_paths, dict):
+        raise ValueError(f"Config 'paths' in {resolved} must be a JSON object.")
+    base_dir = resolved.parent
+    paths = PatchPaths(
+        input_rom=_resolve_optional_path(raw_paths.get('input_rom'), base_dir, 'input_rom'),
+        output_rom=_resolve_optional_path(raw_paths.get('output_rom'), base_dir, 'output_rom'),
+        xdelta=_resolve_optional_path(raw_paths.get('xdelta'), base_dir, 'xdelta'),
+    )
+    return PatchConfig(options=options, paths=paths, source_path=resolved)

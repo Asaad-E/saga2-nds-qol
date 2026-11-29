@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""CLI builder for SaGa 2 (NDS, EN v2.12) — Tutorial Text Fix + Hold-R Battle 2x Speed.
+"""CLI builder for SaGa 2 (NDS, EN v2.12) — Configurable QoL, Translation & Speed Patcher.
 
 Usage:
-    python -m patcher.build <source_en_v2.12.nds> -o <output.nds> [--xdelta <patch.xdelta>] [--disasm]
+    python -m patcher.build                                        # uses patch_config.json
+    python -m patcher.build --config my_config.json                # custom JSON config
+    python -m patcher.build <source.nds> -o <output.nds> [--config patch_config.json] [--xdelta <patch.xdelta>] [--disasm]
 """
 
 from __future__ import annotations
@@ -16,15 +18,18 @@ import sys
 from pathlib import Path
 
 from .battle_2x_asm import (
-    FAST_MENU_PATCHES,
-    HOOK_SITES,
     ITCM_PATCH_BSS_SIZE,
-    OV9_HOOK_SITES,
-    OVERLAY_PATCHES,
     build_itcm_patch,
+    draw_distance_fixed_point,
     encode_thumb_bl,
+    field_b_speed_fixed_point,
     format_disassembly,
+    select_arm9_hooks,
+    select_arm9_patches,
+    select_ov9_hooks,
+    select_ov9_patches,
 )
+from .config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
 from .nitrofs import crc16_nds, parse_nftr, parse_nitrofs
 from .translation_fixes import (
     ARM9_TEXT_PATCHES,
@@ -39,6 +44,8 @@ EXPECTED_ARM9_SIZE = 0x1274CC
 EXPECTED_AL_LIST_START = 0x1274B4
 EXPECTED_AL_LIST_END = 0x1274CC
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 def _pad512(buf: bytearray) -> None:
     rem = len(buf) % 0x200
@@ -46,13 +53,42 @@ def _pad512(buf: bytearray) -> None:
         buf += b'\xFF' * (0x200 - rem)
 
 
+def _format_options_summary(options: PatchOptions) -> str:
+    mul, shift = field_b_speed_fixed_point(options.field_b_speed_percent)
+    ratio = 2.0 if shift == 0 else mul / (1 << shift)
+    lines = [
+        f'  tutorial_text_fix      : {"ON" if options.tutorial_text_fix else "OFF"}',
+        f'  translation_bug_fixes  : {"ON" if options.translation_bug_fixes else "OFF"}',
+        f'  battle_r_60fps         : {"ON" if options.battle_r_60fps else "OFF"}',
+        (
+            f'  field_b_speed          : ON (+{options.field_b_speed_percent}% -> {ratio:.3f}x)'
+            if options.field_b_speed
+            else '  field_b_speed          : OFF'
+        ),
+        f'  fast_loading_60fps     : {"ON" if options.fast_loading_60fps else "OFF"}',
+        f'  fast_menus_and_fades   : {"ON" if options.fast_menus_and_fades else "OFF"}',
+        (
+            f'  enemy_draw_distance    : ON ({options.enemy_draw_distance_multiplier:g}x -> '
+            f'{draw_distance_fixed_point(options.enemy_draw_distance_multiplier)[0] / (1 << draw_distance_fixed_point(options.enemy_draw_distance_multiplier)[1]):.3f}x, '
+            f'vanilla respawn)'
+            if options.enemy_draw_distance_enabled
+            else '  enemy_draw_distance    : OFF (1.0x vanilla)'
+        ),
+    ]
+    return '\n'.join(lines)
+
+
 def patch_rom_bytes(
     src_rom: bytes,
     *,
+    options: PatchOptions | None = None,
     show_disasm: bool = False,
     verbose: bool = True,
 ) -> bytes:
-    """Apply both Tutorial Text fixes and Hold-R Battle 2x Speed to EN v2.12 ROM bytes."""
+    """Apply all enabled patch options to EN v2.12 ROM bytes."""
+    if options is None:
+        options = PatchOptions()
+
     rom = bytearray(src_rom)
     files, fat_off, _ = parse_nitrofs(rom)
 
@@ -60,52 +96,78 @@ def patch_rom_bytes(
         _, off, sz = files[name]
         return bytes(rom[off : off + sz])
 
-    sys_font = parse_nftr(read_nfs('data/font/system.NFTR'))
-    iwa_font = parse_nftr(read_nfs('data/font/iwa_min.NFTR'))
+    if verbose:
+        print('Active patch options:')
+        print(_format_options_summary(options))
+        print()
+
+    patched_files: dict[str, bytes] = {}
+    sys_font = parse_nftr(read_nfs('data/font/system.NFTR')) if options.tutorial_text_fix else None
+    iwa_font = (
+        parse_nftr(read_nfs('data/font/iwa_min.NFTR'))
+        if (options.tutorial_text_fix or options.translation_bug_fixes)
+        else None
+    )
 
     # 1. Fix and pixel-verify all Tutorial NPC text files
-    if verbose:
-        print('[1/4] Fixing and pixel-verifying all Tutorial NPC texts...')
-    patched_files, _, _ = fix_tutorial_texts(bytes(rom), files, sys_font, iwa_font)
-    if verbose:
-        for k, v in patched_files.items():
-            print(f'  {k}: {files[k][2]} -> {len(v)} bytes (OK)')
+    if options.tutorial_text_fix:
+        if verbose:
+            print('[1/4] Fixing and pixel-verifying all Tutorial NPC texts...')
+        assert sys_font is not None and iwa_font is not None
+        tut_files, _, _ = fix_tutorial_texts(bytes(rom), files, sys_font, iwa_font)
+        patched_files.update(tut_files)
+        if verbose:
+            for k, v in tut_files.items():
+                print(f'  {k}: {files[k][2]} -> {len(v)} bytes (OK)')
+    elif verbose:
+        print('[1/4] Tutorial NPC text fixes: SKIPPED (disabled in config)')
 
     # 2. Apply full EN v2.12 translation bug fixes (scripts, DMST overflows, typos, terminology)
-    if verbose:
-        print('\n[2/4] Applying verified EN v2.12 translation bug fixes...')
-    tx_files, tx_stats = fix_translation_bugs(bytes(rom), files, iwa_font)
-    overlap = set(patched_files) & set(tx_files)
-    assert not overlap, f'Unexpected file overlap between tutorial_fix and translation_fixes: {overlap}'
-    patched_files.update(tx_files)
-    if verbose:
-        print(
-            f'  Patched {len(tx_files)} NitroFS files '
-            f"(DCPB={tx_stats['dcpb_files']} [{tx_stats['dcpb_slots']} slots], "
-            f"MSB={tx_stats['msb_files']}, "
-            f"DNGC={tx_stats['dngc_files']} [{tx_stats['dngc_edits']} edits], "
-            f"DMST={tx_stats['dmst_files']} [{tx_stats['dmst_text_edits']} text edits, "
-            f"{tx_stats['dmst_ellipsis_edits']} ellipses, "
-            f"{tx_stats['dmst_pages_rewrapped']} pages re-wrapped])"
-        )
+    if options.translation_bug_fixes:
+        if verbose:
+            print('\n[2/4] Applying verified EN v2.12 translation bug fixes...')
+        assert iwa_font is not None
+        tx_files, tx_stats = fix_translation_bugs(bytes(rom), files, iwa_font)
+        overlap = set(patched_files) & set(tx_files)
+        assert not overlap, f'Unexpected file overlap between tutorial_fix and translation_fixes: {overlap}'
+        patched_files.update(tx_files)
+        if verbose:
+            print(
+                f'  Patched {len(tx_files)} NitroFS files '
+                f"(DCPB={tx_stats['dcpb_files']} [{tx_stats['dcpb_slots']} slots], "
+                f"MSB={tx_stats['msb_files']}, "
+                f"DNGC={tx_stats['dngc_files']} [{tx_stats['dngc_edits']} edits], "
+                f"DMST={tx_stats['dmst_files']} [{tx_stats['dmst_text_edits']} text edits, "
+                f"{tx_stats['dmst_ellipsis_edits']} ellipses, "
+                f"{tx_stats['dmst_pages_rewrapped']} pages re-wrapped])"
+            )
+    elif verbose:
+        print('\n[2/4] EN v2.12 translation bug fixes: SKIPPED (disabled in config)')
 
-    # 3. Assemble ITCM Native 60 FPS & 2x Symbol Draw Distance payload
-    if verbose:
-        print(
-            '\n[3/4] Assembling ITCM payload '
-            '(Hold R in Battle / Hold B in Field -> 60 FPS, 2x enemy draw distance)...'
-        )
-    patch_base, patch_size, payload, labels = build_itcm_patch()
-    if verbose:
-        lbl_str = ', '.join(f'{k}={v:#x}' for k, v in labels.items())
-        print(f'  ITCM payload @ {patch_base:#x} ({patch_size:#x} bytes), labels: {lbl_str}')
-    if show_disasm:
-        print('\n--- Disassembly of assembled ITCM payload ---')
-        print(format_disassembly(patch_base, patch_size, payload, labels))
+    # 3. Assemble ITCM payload (only if any ITCM-dependent option is enabled)
+    patch_base = 0
+    patch_size = 0
+    payload = b''
+    labels: dict[str, int] = {}
+    if options.needs_itcm:
+        if verbose:
+            print('\n[3/4] Assembling ITCM payload for enabled ASM/QoL hooks...')
+        patch_base, patch_size, payload, labels = build_itcm_patch(options)
+        if verbose:
+            used_bytes = len(payload.rstrip(b'\x00'))
+            lbl_str = ', '.join(
+                f'{k}={v:#x}' for k, v in labels.items() if not k.startswith('_')
+            )
+            print(f'  ITCM payload @ {patch_base:#x} ({used_bytes}/{patch_size} bytes used), labels: {lbl_str}')
+        if show_disasm:
+            print('\n--- Disassembly of assembled ITCM payload ---')
+            print(format_disassembly(patch_base, patch_size, payload, labels))
+    elif verbose:
+        print('\n[3/4] ITCM payload: SKIPPED (all ASM/speed/draw-distance options disabled)')
 
-    # 4. Patch ARM9, overlays, relocate OV9 table, and append updated NitroFS files
+    # 4. Patch ARM9, overlays, relocate OV9 table (if ITCM enabled), and append updated NitroFS files
     if verbose:
-        print('\n[4/4] Patching ARM9, overlays, relocating OV9 table, and updating NitroFS FAT...')
+        print('\n[4/4] Patching ARM9, overlays, and updating NitroFS FAT...')
     arm9_off, _, arm9_ram, arm9_size = struct.unpack_from('<IIII', rom, 0x20)
     arm7_off = struct.unpack_from('<I', rom, 0x30)[0]
     ov9_off, ov9_size = struct.unpack_from('<II', rom, 0x50)
@@ -122,8 +184,8 @@ def patch_rom_bytes(
     assert arm9_footer[:4] == b'\x21\x06\xc0\xde', f'Unexpected ARM9 footer: {arm9_footer.hex()}'
     ov9_table = bytes(rom[ov9_off : ov9_off + ov9_size])
 
-    # Verify original bytes at each hook site before writing Thumb BLs
-    for name, (vaddr, expected_bytes, target_label) in HOOK_SITES.items():
+    # Apply enabled ARM9 BL hooks
+    for name, (vaddr, expected_bytes, target_label) in select_arm9_hooks(options).items():
         off = vaddr - arm9_ram
         actual = bytes(arm9[off : off + 4])
         if actual != expected_bytes:
@@ -132,9 +194,14 @@ def patch_rom_bytes(
                 f'got {actual.hex()}, expected {expected_bytes.hex()}'
             )
         arm9[off : off + 4] = encode_thumb_bl(vaddr, labels[target_label])
+        if verbose:
+            print(f'  ARM9 hook       {name:24s} @ {vaddr:#010x} -> {labels[target_label]:#010x}')
 
-    # Apply 4x faster menu open/close, screen fade, and hardcoded ARM9 text patches
-    for name, (vaddr, expected_bytes, patched_bytes) in {**FAST_MENU_PATCHES, **ARM9_TEXT_PATCHES}.items():
+    # Apply enabled surgical ARM9 patches (+ hardcoded ARM9 text patches if enabled)
+    arm9_patches = select_arm9_patches(options)
+    if options.translation_bug_fixes:
+        arm9_patches.update(ARM9_TEXT_PATCHES)
+    for name, (vaddr, expected_bytes, patched_bytes) in arm9_patches.items():
         off = vaddr - arm9_ram
         n = len(expected_bytes)
         assert len(patched_bytes) == n, f'ARM9 patch {name!r} length mismatch: {len(patched_bytes)} != {n}'
@@ -148,14 +215,15 @@ def patch_rom_bytes(
         if verbose:
             print(f'  ARM9 patch      {name:24s} @ {vaddr:#010x}: ({n}B OK)')
 
-    # Apply surgical in-place overlay (OV9) patches (speed + hardcoded text)
+    # Build OV9 lookup map
     ov9_entries: dict[int, tuple[int, int, int, int]] = {}
     for i in range(ov9_size // 32):
         ov_id, ram_addr, ram_sz, _, _, _, fid, flags = struct.unpack_from('<IIIIIIII', ov9_table, i * 32)
-        f_start, f_end = struct.unpack_from('<II', rom, fat_off + fid * 8)
+        f_start, _ = struct.unpack_from('<II', rom, fat_off + fid * 8)
         ov9_entries[ov_id] = (ram_addr, ram_sz, f_start, flags)
 
-    for name, (ov_id, vaddr, expected_bytes, target_label) in OV9_HOOK_SITES.items():
+    # Apply enabled OV9 BL hooks
+    for name, (ov_id, vaddr, expected_bytes, target_label) in select_ov9_hooks(options).items():
         ram_addr, ram_sz, f_start, flags = ov9_entries[ov_id]
         assert flags == 0, f'OV9_{ov_id} is unexpectedly compressed (flags={flags:#x})!'
         off = vaddr - ram_addr
@@ -171,7 +239,11 @@ def patch_rom_bytes(
         if verbose:
             print(f'  Overlay hook    {name:24s} @ OV9_{ov_id}:{vaddr:#010x} -> {labels[target_label]:#010x}')
 
-    for name, (ov_id, vaddr, expected_bytes, patched_bytes) in {**OVERLAY_PATCHES, **OV9_TEXT_PATCHES}.items():
+    # Apply enabled surgical OV9 patches (+ hardcoded OV9 text patches if enabled)
+    ov9_patches = select_ov9_patches(options)
+    if options.translation_bug_fixes:
+        ov9_patches.update(OV9_TEXT_PATCHES)
+    for name, (ov_id, vaddr, expected_bytes, patched_bytes) in ov9_patches.items():
         ram_addr, ram_sz, f_start, flags = ov9_entries[ov_id]
         assert flags == 0, f'OV9_{ov_id} is unexpectedly compressed (flags={flags:#x})!'
         off = vaddr - ram_addr
@@ -189,39 +261,46 @@ def patch_rom_bytes(
         if verbose:
             print(f'  Overlay patch   {name:24s} @ OV9_{ov_id}:{vaddr:#010x}: ({n}B OK)')
 
-    # Append ITCM payload + 3-entry autoload table (preserving original ITCM & DTCM entries)
-    mp_list = struct.unpack_from('<II', arm9, 0xB9C)
-    assert mp_list == (arm9_ram + EXPECTED_AL_LIST_START, arm9_ram + EXPECTED_AL_LIST_END), (
-        f'Unexpected moduleParams autoload list: {tuple(hex(x) for x in mp_list)}'
-    )
-    old_al_entries = bytes(arm9[EXPECTED_AL_LIST_START:EXPECTED_AL_LIST_END])
-    new_al_entry = struct.pack('<III', patch_base, patch_size, ITCM_PATCH_BSS_SIZE)
+    new_ov9_off = ov9_off
+    new_arm9_size = arm9_size
+    if options.needs_itcm:
+        # Append ITCM payload + 3-entry autoload table (preserving original ITCM & DTCM entries)
+        mp_list = struct.unpack_from('<II', arm9, 0xB9C)
+        assert mp_list == (arm9_ram + EXPECTED_AL_LIST_START, arm9_ram + EXPECTED_AL_LIST_END), (
+            f'Unexpected moduleParams autoload list: {tuple(hex(x) for x in mp_list)}'
+        )
+        old_al_entries = bytes(arm9[EXPECTED_AL_LIST_START:EXPECTED_AL_LIST_END])
+        new_al_entry = struct.pack('<III', patch_base, patch_size, ITCM_PATCH_BSS_SIZE)
 
-    new_arm9 = bytearray(arm9[:EXPECTED_AL_LIST_START])
-    new_arm9 += payload
-    new_al_list_off = len(new_arm9)
-    new_arm9 += old_al_entries + new_al_entry
-    new_al_list_end = len(new_arm9)
+        new_arm9 = bytearray(arm9[:EXPECTED_AL_LIST_START])
+        new_arm9 += payload
+        new_al_list_off = len(new_arm9)
+        new_arm9 += old_al_entries + new_al_entry
+        new_al_list_end = len(new_arm9)
 
-    struct.pack_into('<II', new_arm9, 0xB9C, arm9_ram + new_al_list_off, arm9_ram + new_al_list_end)
-    new_arm9_size = len(new_arm9)
-    assert arm9_off + new_arm9_size + len(arm9_footer) <= arm7_off, (
-        f'Expanded ARM9 ({arm9_off + new_arm9_size + len(arm9_footer):#x}) '
-        f'would collide with ARM7 ({arm7_off:#x})!'
-    )
+        struct.pack_into('<II', new_arm9, 0xB9C, arm9_ram + new_al_list_off, arm9_ram + new_al_list_end)
+        new_arm9_size = len(new_arm9)
+        assert arm9_off + new_arm9_size + len(arm9_footer) <= arm7_off, (
+            f'Expanded ARM9 ({arm9_off + new_arm9_size + len(arm9_footer):#x}) '
+            f'would collide with ARM7 ({arm7_off:#x})!'
+        )
 
-    rom[arm9_off : arm9_off + new_arm9_size] = new_arm9
-    rom[arm9_off + new_arm9_size : arm9_off + new_arm9_size + len(arm9_footer)] = arm9_footer
-    gap_start = arm9_off + new_arm9_size + len(arm9_footer)
-    rom[gap_start:arm7_off] = b'\x00' * (arm7_off - gap_start)
-    struct.pack_into('<I', rom, 0x2C, new_arm9_size)
+        rom[arm9_off : arm9_off + new_arm9_size] = new_arm9
+        rom[arm9_off + new_arm9_size : arm9_off + new_arm9_size + len(arm9_footer)] = arm9_footer
+        gap_start = arm9_off + new_arm9_size + len(arm9_footer)
+        rom[gap_start:arm7_off] = b'\x00' * (arm7_off - gap_start)
+        struct.pack_into('<I', rom, 0x2C, new_arm9_size)
 
-    # Relocate OV9 table and append patched tutorial files on 512-byte boundaries
-    _pad512(rom)
-    new_ov9_off = len(rom)
-    rom += ov9_table
-    struct.pack_into('<I', rom, 0x50, new_ov9_off)
+        # Relocate OV9 table to end of ROM on 512-byte boundary
+        _pad512(rom)
+        new_ov9_off = len(rom)
+        rom += ov9_table
+        struct.pack_into('<I', rom, 0x50, new_ov9_off)
+    else:
+        # Write ARM9 back in-place (unchanged size, OV9 stays in-place)
+        rom[arm9_off : arm9_off + arm9_size] = arm9
 
+    # Append patched NitroFS files on 512-byte boundaries
     for fname, fdata in patched_files.items():
         _pad512(rom)
         fid = files[fname][0]
@@ -249,31 +328,75 @@ def patch_rom_bytes(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            'Patch SaGa 2 (NDS, Crimson Nocturnal EN v2.12) to fix all Tutorial NPC text '
-            'overflows and add Hold-R Battle 2x Speed (without skipping animations).'
+            'Patch SaGa 2 (NDS, Crimson Nocturnal EN v2.12) using toggleable options '
+            'from patch_config.json.'
         )
     )
-    parser.add_argument('input_rom', type=Path, help='Path to the source EN v2.12 .nds ROM (never modified).')
-    parser.add_argument('-o', '--output', type=Path, required=True, help='Path to write the patched .nds ROM.')
-    parser.add_argument('--xdelta', type=Path, default=None, help='Optional path to also generate an xdelta3 patch.')
+    parser.add_argument(
+        'input_rom',
+        type=Path,
+        nargs='?',
+        default=None,
+        help='Path to the source EN v2.12 .nds ROM (defaults to paths.input_rom in patch_config.json).',
+    )
+    parser.add_argument(
+        '-o',
+        '--output',
+        type=Path,
+        default=None,
+        help='Path to write the patched .nds ROM (defaults to paths.output_rom in patch_config.json).',
+    )
+    parser.add_argument(
+        '-c',
+        '--config',
+        type=Path,
+        default=None,
+        help=f'Path to JSON config file (defaults to {DEFAULT_CONFIG_FILENAME} if present).',
+    )
+    parser.add_argument(
+        '--xdelta',
+        type=Path,
+        default=None,
+        help='Optional path to also generate an xdelta3 patch (defaults to paths.xdelta in config).',
+    )
+    parser.add_argument(
+        '--no-xdelta',
+        action='store_true',
+        help='Skip generating an .xdelta patch even if paths.xdelta is set in the JSON config.',
+    )
     parser.add_argument('--disasm', action='store_true', help='Print Capstone Thumb disassembly of the ITCM payload.')
     args = parser.parse_args(argv)
 
-    src_path = args.input_rom.resolve()
-    out_path = args.output.resolve()
+    default_cfg_path = REPO_ROOT / DEFAULT_CONFIG_FILENAME
+    cfg_path = args.config if args.config is not None else (default_cfg_path if default_cfg_path.exists() else None)
+    cfg = load_config(cfg_path) if cfg_path is not None else PatchConfig()
+
+    src_path = (args.input_rom or cfg.paths.input_rom)
+    out_path = (args.output or cfg.paths.output_rom)
+    xd_path = None if args.no_xdelta else (args.xdelta or cfg.paths.xdelta)
+
+    if src_path is None:
+        parser.error('input_rom is required (pass it on the command line or set paths.input_rom in patch_config.json).')
+    if out_path is None:
+        parser.error('-o/--output is required (pass it on the command line or set paths.output_rom in patch_config.json).')
+
+    src_path = src_path.resolve()
+    out_path = out_path.resolve()
     if src_path == out_path:
         parser.error('Output path must be different from input ROM path to avoid overwriting the source ROM.')
 
+    if cfg.source_path is not None:
+        print(f'Loaded config: {cfg.source_path}')
     print(f'Reading source ROM: {src_path}')
     src_bytes = src_path.read_bytes()
-    patched_bytes = patch_rom_bytes(src_bytes, show_disasm=args.disasm, verbose=True)
+    patched_bytes = patch_rom_bytes(src_bytes, options=cfg.options, show_disasm=args.disasm, verbose=True)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(patched_bytes)
     print(f'\nWrote patched ROM: {out_path}')
 
-    if args.xdelta is not None:
-        xd_path = args.xdelta.resolve()
+    if xd_path is not None:
+        xd_path = xd_path.resolve()
         xd_path.parent.mkdir(parents=True, exist_ok=True)
         if xd_path.exists():
             xd_path.unlink()

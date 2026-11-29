@@ -1,0 +1,18 @@
+{
+  "_comment": "Set any option to true/false and run build.bat or `python -m patcher.build`.",
+  "paths": {
+    "input_rom": "../SaGa 2 - Legend of the Relics - Goddess of Destiny (Japan) [T-En by Crimson Nocturnal v2.12] [n].nds",
+    "output_rom": "../SaGa 2 - Legend of the Relics - Goddess of Destiny (EN v2.12 + Tutorial Fix + Battle 2x).nds",
+    "xdelta": "patches/SaGa2_EN_v2.12_to_TutorialFix_Battle2x.xdelta"
+  },
+  "options": {
+    "tutorial_text_fix": true,
+    "translation_bug_fixes": true,
+    "battle_r_60fps": true,
+    "field_b_speed": true,
+    "field_b_speed_percent": 30,
+    "fast_loading_60fps": true,
+    "fast_menus_and_fades": true,
+    "enemy_draw_distance_multiplier": 2.0
+  }
+}

@@ -47,7 +47,9 @@ SUB_HELP_S2_OVERRIDES: dict[int, str] = {
     34: 'Explanation of the Area Opaca of Souls.',
 }
 
-# Typo and spacing fixes applied to tutorial_sub_msg.bin before pixel-exact re-wrapping.
+# Typo, spacing, and orphan-page fixes applied to tutorial_sub_msg.bin before pixel-exact re-wrapping.
+# Every phrasing tweak preserves 100% of the original meaning while keeping each dialogue box
+# cleanly balanced on <= 2 lines without 1-2 word orphan spill-over boxes.
 MSG_TYPO_FIXES: list[tuple[str, str]] = [
     ('and  items', 'and items'),
     ('and continuing to use the same type.', 'and keep using that same type.'),
@@ -59,6 +61,27 @@ MSG_TYPO_FIXES: list[tuple[str, str]] = [
     ('varities of Threads of Fates.', 'varieties of Threads of Fate.'),
     ('What away to get out of a pinch!', 'What a way to get out of a pinch!'),
     ('your  upper screen', 'your upper screen'),
+    # Prevent 1-2 word orphan pages caused by overly verbose original EN v2.12 lines:
+    (
+        "Monsters are a race that transform or evolve \\nby eating a defeated monster's dropped \"meat\".",
+        "Monsters transform or evolve by eating a defeated monster's dropped \"meat\".",
+    ),
+    (
+        'Monsters eating the "meat" of their foes was \\nalready explained, so let\'s continue from there...',
+        'Monsters eating foes\' "meat" was already explained, so let\'s continue from there...',
+    ),
+    (
+        'Mechas are different from Humans and Espers, but can still equip the same kinds of things.',
+        'Mechas differ from Humans and Espers, but can still equip the same kinds of things.',
+    ),
+    (
+        'Points are awarded for using strength or agility \\nbased weapons and by winning with a fallen ally.',
+        'Points are awarded for using strength/agility weapons and winning with a fallen ally.',
+    ),
+    (
+        "when you perform \\na Muses' favored battle style correctly.",
+        "when you match a Muse's favored battle style correctly.",
+    ),
 ]
 
 # Pixel width limits verified against the original Japanese ROM (JP dialogue max = 232 px).
@@ -66,7 +89,7 @@ MAX_MAIN_S1_PX = 148
 MAX_MAIN_S2_PX = 220
 MAX_SUB_S1_PX = 148
 MAX_SUB_HELP_PX = 215
-MAX_DIALOGUE_LINE_PX = 220
+MAX_DIALOGUE_LINE_PX = 228
 
 
 def wrap_page_to_2line_pages(
@@ -77,19 +100,42 @@ def wrap_page_to_2line_pages(
 ) -> list[str]:
     r"""Re-wrap a single \p dialogue page into one or more <=2-line pages.
 
-    Every output line is strictly <= max_px pixels wide in `font` with `hspace`.
-    Two-line pages are lightly balanced for cleaner visual appearance.
+    First attempts a globally optimal, balanced 2-line split within `max_px`
+    (preferring <= 220 px, falling back up to `max_px` to avoid 1-word orphan
+    page breaks). Every output line is strictly <= max_px pixels wide.
     """
     clean = re.sub(r'\s+', ' ', page_text.replace('\\n', ' ')).strip()
     if not clean:
         return ['']
 
+    def vis_px(s: str) -> int:
+        return measure_px(s, font, hspace) - hspace
+
+    if vis_px(clean) <= min(220, max_px):
+        return [clean]
+
     words = clean.split(' ')
+    # Try globally balanced 2-line split first (prefer <= 220 px, then <= max_px)
+    limits = (220, max_px) if max_px > 220 else (max_px,)
+    for limit in limits:
+        best: tuple[int, str, str] | None = None
+        for k in range(1, len(words)):
+            l1 = ' '.join(words[:k])
+            l2 = ' '.join(words[k:])
+            w1 = vis_px(l1)
+            w2 = vis_px(l2)
+            if w1 <= limit and w2 <= limit:
+                diff = abs(w1 - w2)
+                if best is None or diff < best[0]:
+                    best = (diff, l1, l2)
+        if best is not None:
+            return [best[1] + '\\n' + best[2]]
+
     lines: list[str] = []
     cur = words[0]
     for w in words[1:]:
         cand = cur + ' ' + w
-        if measure_px(cand, font, hspace) <= max_px:
+        if vis_px(cand) <= max_px:
             cur = cand
         else:
             lines.append(cur)
@@ -102,15 +148,15 @@ def wrap_page_to_2line_pages(
         if len(chunk) == 2:
             joined_words = (chunk[0] + ' ' + chunk[1]).split(' ')
             best = (
-                abs(measure_px(chunk[0], font, hspace) - measure_px(chunk[1], font, hspace)),
+                abs(vis_px(chunk[0]) - vis_px(chunk[1])),
                 chunk[0],
                 chunk[1],
             )
             for k in range(1, len(joined_words)):
                 l1 = ' '.join(joined_words[:k])
                 l2 = ' '.join(joined_words[k:])
-                w1 = measure_px(l1, font, hspace)
-                w2 = measure_px(l2, font, hspace)
+                w1 = vis_px(l1)
+                w2 = vis_px(l2)
                 if w1 <= max_px and w2 <= max_px:
                     diff = abs(w1 - w2)
                     if diff < best[0]:
@@ -157,9 +203,11 @@ def fix_tutorial_texts(
                 txt = txt.replace(old, rep)
             out_pages: list[str] = []
             for pg in txt.split('\\p'):
-                out_pages.extend(
-                    wrap_page_to_2line_pages(pg, iwa_font, max_px=MAX_DIALOGUE_LINE_PX, hspace=1)
+                wrapped = wrap_page_to_2line_pages(pg, iwa_font, max_px=MAX_DIALOGUE_LINE_PX, hspace=1)
+                assert len(wrapped) == 1, (
+                    f'sub_msg[{i}] unexpectedly split into {len(wrapped)} pages (orphan risk): {wrapped!r}'
                 )
+                out_pages.extend(wrapped)
             new_s2_m = '\\p'.join(out_pages)
 
         new_sub_help.append((new_s1, new_s2_h))
@@ -185,7 +233,7 @@ def fix_tutorial_texts(
             lines = pg.split('\\n')
             assert len(lines) <= 2, f'sub_msg[{i}] p{pi} has {len(lines)} lines: {pg!r}'
             for li, ln in enumerate(lines):
-                w = measure_px(ln, iwa_font, 1)
+                w = measure_px(ln, iwa_font, 1) - 1 if ln else 0
                 assert w <= MAX_DIALOGUE_LINE_PX, (
                     f'sub_msg[{i}] p{pi}L{li} too wide: {w}px: {ln!r}'
                 )

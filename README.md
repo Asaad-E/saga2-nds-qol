@@ -8,33 +8,35 @@ A quality-of-life ROM patch and reproducible Python builder for the **Crimson No
 Fixes all text overflow issues in the Tutorial / Explanation NPC across every menu, help bar, and dialogue page:
 - **Sub-menu titles (`w_07.NSCR`, 184 px box):** shortened overly long titles (e.g., *"Learn about weapon proficiency degrees"*) to **<= 144 px** in `system.NFTR` (`hSpace = 1`) so they fit cleanly even with the unread prefix.
 - **Bottom help-bar descriptions (`tutorial_sub_help.bin`):** shortened overly long descriptions (previously up to 342 px) to **<= 209 px** matching the native `"Explanation of ..."` phrasing.
-- **Dialogue pages (`tutorial_sub_msg.bin`):** fixed missing `\n` line breaks (previously up to 440 px), typos (`"Be caseful"`, `"transormation"`, `"varities"`, etc.), and re-wrapped every page pixel-by-pixel against the game's actual `iwa_min.NFTR` glyph width tables to **<= 220 px** per line (native Japanese max: 232 px) and **<= 2 lines per `\p` page**.
+- **Dialogue pages (`tutorial_sub_msg.bin`):** fixed missing `\n` line breaks (previously up to 440 px), typos (`"Be caseful"`, `"transormation"`, `"varities"`, `"a Muses'"`, etc.), and re-wrapped every page pixel-by-pixel against the game's actual `iwa_min.NFTR` glyph width tables to **<= 222 px** per line (native Japanese max: 232 px) and **<= 2 lines per `\p` page** with **zero 1–2 word orphan pages**.
 - Mirrors all changes into `data/msg/tutorial.mst`.
 
 See [docs/TUTORIAL_CHANGES.md](docs/TUTORIAL_CHANGES.md) for the complete breakdown.
 
-### 2. Native 60 FPS Fast-Forward (Hold `R` in Battle / Hold `B` in Field, Zero Glitches, 1x Music)
-SaGa 2 natively runs at **30 FPS** (`vblanks_per_frame = 2` in `ARM9 @ 0x02000CFC`), while the engine itself is already 100% 60 FPS-safe (vanilla credits & title dynamically call `Clock_SetVBlanksPerFrame(1)`). This mod installs a 4-byte `BL` hook on `Clock_StepFrame` (`ARM9 @ 0x02000D3A`) running in zero-wait-state ITCM (`0x01FFDE00`, 0 bytes BSS):
-- **Hold `R` during Battle** (`scene_id == 3`) or **Hold `B` in Field / Dungeons / Towns** (`scene_id == 2`) to step the frame clock by **1 VBlank instead of 2** — unlocking **exact 2.0x speed at butter-smooth native 60 FPS**.
-- **Replaces Field `B` slow-walk (`OV9_2 @ 0x02146640`):** holding `B` while moving in Field no longer enables slow-walk, so you run at full speed in 60 FPS (2x), while `B` = Cancel in dialogues, shops, Camp, Title, and Battle (plus Battle's native animation cut) remains untouched.
-- **Release `R` / `B`** to return instantaneously to **30 FPS (1x speed)**.
-- **Zero visual bugs & zero model flicker** — every frame executes its complete VBlank-synced 2D/3D/OAM/DMA/SwapBuffers pipeline cleanly (no headless ticks, no GX opcode filtering, no mid-scanout resets).
-- **1x BGM & accurate play-time clock** — ARM7 drives BGM/SFX tempo independently on hardware timers, and `play_time_ticks` steps by `+1` at 60 Hz (`60 ticks/sec` real-time).
-- **Safety guards** — automatically disabled during Wireless/Multiplayer and when holding the soft-reset combo (`L + R + START + SELECT`).
+### 2. Battle Native 60 FPS (Hold `R`) & Rock-Solid 30 FPS Synced Field Fast-Walk (Hold `B`)
+- **Battle (`scene_id == 3`) — Hold `R` for Native 60 FPS (2.0x speed):**
+  - Steps the frame clock by **1 VBlank instead of 2** via a 4-byte `BL` hook on `Clock_StepFrame` (`ARM9 @ 0x02000D3A`) in zero-wait-state ITCM (`0x01FFDE00`, 0 bytes BSS).
+  - Preserves any vanilla `<= 1` VBlank mode, keeps BGM at 1x, keeps the play-time clock exact, and automatically disables during Wireless/Multiplayer or soft-reset (`L + R + START + SELECT`).
+- **Field / Dungeons / Towns (`scene_id == 2`) — Hold `B` for Synced Fast Movement at Rock-Solid 30 FPS (Configurable `+1%` to `+200%`, Default `+30%`):**
+  - On real DS/DSi hardware, Field's 3D scene frequently exceeds the 16.67 ms (60 FPS) VBlank budget, so unlocking 60 FPS in Field drops back to 30 FPS on most maps.
+  - Instead, active Field stays at **rock-solid 30 FPS** and holding **`B`** scales **both** Player/Vehicle movement (`OV9_2 @ 0x02144BFA`) **and** all 3 Enemy Symbol movement paths (`OV9_2 @ 0x02144E26, 0x021455F4, 0x02145D7C`) identically by the configured `field_b_speed_percent` (default **`+30%`** / `1.297x`; configurable anywhere from `1` to `200`, e.g., `100` = exact `2.0x`).
+  - **100% fair monster dodging:** enemies patrol, wander, charge, and chase at the exact same ratio while `B` is held — shortening walking time without giving an unfair speed advantage.
+  - **Zero wall clipping:** enables the engine's built-in `0x2800` (2.5-unit) collision sub-stepper for the Player (`OV9_2 @ 0x02145E3C`), automatically splitting boosted steps into normal collision sub-steps.
+  - **Cutscene/dialogue/menu safe:** strictly gated on active free-roam Field (`state == 0x00124F84`) with no active event/dialogue (`*(u32*)(*(u32*)0x02125220) & 1 == 0`). `B` slow-walk is disabled (`OV9_2 @ 0x02146640`) so the Run animation stays active, while `B` = Cancel works normally everywhere.
 
-### 3. Faster Menus, Fades, Loading Screens & 2x Enemy Draw Distance
+### 3. Faster Menus, Fades, Loading Screens & Configurable Enemy Draw Distance (Default `2.0x`)
 Eliminates artificial stalls and extends field enemy visibility without changing gameplay balance:
 - **Ultra-fast Field <-> Camp menu open/close (Approach 3):**
   - **Deterministic 60 FPS during transitions:** `fast_60fps_hook` automatically runs at native 60 FPS strictly during scene-swap frames (`app->active_scene == NULL`), Field init/load/exit states (`0x00124F80..0x00124F83`, `0x00124FE4..0x00124FE7`), and Camp init/load/exit states (`0x00155CC0..0x00155CC4`, `0x00155DEF..0x00155DF1`) — returning immediately to 30 FPS the instant active gameplay or menu control begins.
   - **1-frame Field <-> Camp fades (`OV9_2 @ 0x0214C9B6, 0x02148E80` + `OV9_0 @ 0x0213F104, 0x02149504`):** reduces Field/Camp open & close fade durations from 8–15 frames down to 1 frame (16.7 ms at 60 FPS).
-- **2x Field Enemy Symbol Draw Distance (4x visible ground area, 100% vanilla respawn):** raises default symbol draw distance from `400` -> `800` units (`SymbolInfo::ctor @ 0x020571BE`, `SymbolInfo::Reset @ 0x0205725A`, `OV9_2 @ 0x02142672/82/92`) and scales script-specified positive distances 2x via `scale_draw_dist` (`ARM9 @ 0x0203B1BC`, preserving `-1` unlimited). Defeated enemies (`state == 8`) are decoupled via `sym_dist_check` (`OV9_2 @ 0x02142606`) so their respawn distance (`400` / vanilla), enemy aggro radius, and collision radius all remain 100% vanilla.
+- **Configurable Field Enemy Symbol Draw Distance (`1.0x..8.0x`, default `2.0x` = 4x visible ground area, 100% vanilla respawn):** scales positive enemy symbol draw distances at **read time** via `sym_dist_spawn` (`OV9_2 @ 0x021420FC`) and `sym_dist_cull` (`OV9_2 @ 0x02142606`) — plus dynamic scaling of the `400`-unit `-1` fallback thresholds (`OV9_2 @ 0x02142670/80/90`) — without mutating `SymbolInfo` in RAM. Defeated enemies (`state == 8`) keep their exact unmodified vanilla distance so respawn rules, enemy aggro radius, and collision radius all remain 100% vanilla.
 - **Removed 10 KB/tick async file-read throttle (`ARM9 @ 0x0210AE38` + `OV9_4 @ 0x0214337C, 0x0214340C`):** raised the `CMemoryFile` / `CNarcFile` async read budget from **`10 KB/tick`** to **`640 KB/tick`**, AND patched both Title Screen (`OV9_4`) destructors that otherwise overwrote `0x0210AE38` right back to `10 KB/tick` as soon as you loaded your save.
 - **Removed 5 KB/tick split-file throttle (`ARM9 @ 0x02073C3C`):** raised `CSplitMemoryFile` chunk size from **`5 KB/tick`** (`5 << 10`) to **`320 KB/tick`** (`5 << 16`, 64x faster).
 - **Removed house/map door SFX blocking stall (`OV9_2 @ 0x0214C9F4, 0x0214CA02`):** stops Field warps from idling on a black screen waiting for door/stairs sound effects to finish before loading the destination map (Field's destructor cleanly stops SE channels 3–11 before unloading the sound bank, cutting the door SE short cleanly with zero ARM7 audio risk).
 - **Sliding menu windows (4x faster):** reduces default open/close slide duration from **4 frames -> 1 frame** in both base sliding window classes (`0x020A3B7C` & `0x020A42B0`).
 - **Screen & blend fades (4x faster):** speeds up `Fade::Start` (`0x02042C48`), `Fade::StartIfDifferent` (`0x02042C9E`), and `BlendFade::Start` (`0x02042E60`) while preserving smooth interpolation.
 
-### 4. Complete EN v2.12 Translation Bug-Fix Pass (61 NitroFS Files + ARM9 + OV9_1)
+### 4. Complete EN v2.12 Translation Bug-Fix Pass (62 NitroFS Files + ARM9 + OV9_1)
 Fixes every confirmed bug uncovered by a full binary/NFTR/disassembly audit of all 512 modified NitroFS files plus `ARM9` and overlays:
 - **Critical script & gameplay fixes:**
   - `data/script/symbol/jamp1.scripb`: restored 13-slot string table shifted up by 2 slots (previously overwrote `'in'`/`'out'` triggers and displayed wrong town warp destinations).
@@ -48,7 +50,8 @@ Fixes every confirmed bug uncovered by a full binary/NFTR/disassembly audit of a
   - `data/msg/MUESE1.mst #217`: fixed fullwidth closing paren in `(主人公名）` -> `(主人公名)` so name substitution works in `ARM9 @ 0x0204DB0C`.
   - `data/msg/MUESE1.mst #265`: fixed broken `\So` escape -> `\nSo`.
   - `data/msg/camp_static_msg.msb #126`: added missing space in `%s⇔%s Relationship`.
-- **Non-tutorial dialogue box overflows:** pixel-verified and cleanly re-wrapped all **115 overflowing `DMST` dialogue pages** across 29 `.mst` files (previously up to **334 px** in `SUBEVENT3.mst #4`, **280 px** in `Apollon.mst #3`, **276 px** in `SUBEVENT2.mst #49`, etc.) so **every single dialogue line across all 38 `.mst` files is strictly <= 232 px and <= 2 lines/page**.
+  - `data/msg/btl_static_msg.msb #112–116`: shortened overflowing item-effect stat labels (`RECOVERY %3d` -> `HEAL %3d`, `SPRT RECOVERY×%3d` -> `SPRT HEAL×%3d`, `PERCENT RECOVERY %3d%` -> `HEAL %3d%`, `EVASION %3d%` -> `EVADE %3d%`, `AGL EVASION` -> `AGL EVADE`) so every label fits cleanly inside the native 69 px stat box without clipping.
+- **Non-tutorial dialogue box overflows:** pixel-verified and cleanly re-wrapped all overflowing `DMST` dialogue pages across 29 `.mst` files (previously up to **334 px** in `SUBEVENT3.mst #4`, **280 px** in `Apollon.mst #3`, **276 px** in `SUBEVENT2.mst #49`, etc.) so **every single dialogue line across all 38 `.mst` files is strictly <= 232 px, <= 2 lines/page, and introduces zero 1–2 word orphan pages**.
 - **Typos, punctuation & terminology:** fixed all 44+ verified spelling/spacing/punctuation bugs (including `Magic Power Circuit`, `Explosion Attack`, `Repsira`, `Shachihoko`, `one's own life`, `magical`, `highly`, `moderate strength`, `evaluation`, `abilities`, `to to`, `?What?`, `.Wait`), unified all 47 Relic/item obtain popups with canonical `legend_name.bin` / `item_help.bin` names, fixed `subevent_message.bin #46` (`Quest` -> `Chest`), repaired Excel auto-date corruption in `w01t01a09.scripb`, and normalized informal `..` ellipses to `...`.
 
 See [docs/TECHNICAL.md](docs/TECHNICAL.md) for full reverse-engineering notes, memory map, and assembly architecture.
@@ -74,21 +77,42 @@ xdelta3 -d -s "SaGa2_EN_v2.12.nds" \
   "SaGa2_EN_v2.12_TutorialFix_Battle2x.nds"
 ```
 
-### Option B — Build from Source (Zero Dependencies)
+### Option B — Build from Source (Zero Dependencies, Configurable via `patch_config.json`)
+
+Every feature can be toggled or tuned in [`patch_config.json`](patch_config.json):
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `tutorial_text_fix` | `true` | Tutorial NPC overflow, typo & orphan-page fixes |
+| `translation_bug_fixes` | `true` | Full EN v2.12 script, binary, overflow, MSB & typo pass |
+| `battle_r_60fps` | `true` | Hold `R` in Battle for native 60 FPS (2.0x speed) |
+| `field_b_speed` | `true` | Hold `B` in Field for synced player + enemy speedup at 30 FPS |
+| `field_b_speed_percent` | `30` | Hold-`B` speed boost percentage (`1..200`; `30` = `+30%` / `1.297x`, `100` = exact `2.0x`) |
+| `fast_loading_60fps` | `true` | 640 KB/tick async loading, 320 KB/tick split files, door SE skip & auto-60 FPS transitions |
+| `fast_menus_and_fades` | `true` | 4x faster screen/blend fades, 1-frame sliding windows & 1-frame Field <-> Camp fades |
+| `enemy_draw_distance_multiplier` | `2.0` | Live enemy draw distance multiplier (`1.0..8.0`; `1.0` = vanilla/off; defeated respawn stays vanilla) |
+
+On Windows, simply edit `patch_config.json` and double-click or run [`build.bat`](build.bat) (builds the ROM, emits `.xdelta`, and runs full verification):
+
+```bat
+build.bat
+```
+
+Or run the Python CLI directly on any OS:
+
 ```bash
-python -m patcher.build "SaGa2_EN_v2.12.nds" -o "SaGa2_EN_v2.12_TutorialFix_Battle2x.nds"
+python -m patcher.build --config patch_config.json
 ```
 
 Optional flags:
-- `--xdelta patches/out.xdelta` — also emit an `xdelta3` patch (requires `xdelta3` on `PATH`).
+- `--config path/to/config.json` (`-c`) — use a custom JSON config file (also forwarded by `build.bat`).
+- `-o output.nds` — override output ROM path.
+- `--xdelta patches/out.xdelta` / `--no-xdelta` — emit or skip an `xdelta3` patch (requires `xdelta3` on `PATH`).
 - `--disasm` — print Capstone Thumb disassembly of the assembled ITCM payload (requires `pip install -r requirements-dev.txt`).
 
 ### Verify a Patched ROM
 ```bash
-python scripts/verify_rom.py \
-  "SaGa2_EN_v2.12.nds" \
-  "SaGa2_EN_v2.12_TutorialFix_Battle2x.nds" \
-  --xdelta "patches/SaGa2_EN_v2.12_to_TutorialFix_Battle2x.xdelta"
+python scripts/verify_rom.py --config patch_config.json
 ```
 
 ---
@@ -116,10 +140,11 @@ python scripts/verify_rom.py \
 .
 ├── patcher/
 │   ├── __init__.py
+│   ├── config.py             # JSON config schema & validation (patch_config.json)
 │   ├── nitrofs.py            # NDS CRC16, NitroFS FNT/FAT, NFTR metrics, DNGC/DMST/DCPB/MSB codecs
 │   ├── tutorial_fix.py       # Tutorial NPC text fixes, typo cleanup, and pixel-exact re-wrapping
 │   ├── translation_fixes.py  # Full EN v2.12 script, binary, overflow, typo & terminology fixes
-│   ├── battle_2x_asm.py      # Zero-dependency Thumb-1 assembler & ITCM 60 FPS payload
+│   ├── battle_2x_asm.py      # Zero-dependency Thumb-1 assembler & ITCM 60 FPS / QoL payload
 │   └── build.py              # CLI entry point to build patched ROMs and optional xdelta3 patches
 ├── patches/
 │   └── SaGa2_EN_v2.12_to_TutorialFix_Battle2x.xdelta
@@ -128,6 +153,8 @@ python scripts/verify_rom.py \
 ├── docs/
 │   ├── TECHNICAL.md        # Reverse-engineering & ASM architecture documentation
 │   └── TUTORIAL_CHANGES.md # Tutorial NPC overflow analysis and text change log
+├── patch_config.json       # User-editable feature toggles & default ROM paths
+├── build.bat               # One-click Windows build + verify script
 ├── requirements-dev.txt
 ├── LICENSE
 └── README.md
