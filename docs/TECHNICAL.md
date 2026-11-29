@@ -100,7 +100,7 @@ Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`, `CInputDevic
 
 ## 4. Faster Menus, Fades, Loading Screens, Field B-Button & Configurable Enemy Draw Distance (`ARM9` + `OV9_0` + `OV9_2` + `OV9_4`)
 
-Eight surgical patches in `ARM9` (plus the 2 text fixes) and fifteen in-place patches in uncompressed overlays (`OV9_0`, `OV9_2`, `OV9_4`, plus the 1 `OV9_1` text fix) are individually toggled from `patch_config.json`:
+Eight surgical patches in `ARM9` (plus the 4 text/UI fixes) and fifteen in-place patches in uncompressed overlays (`OV9_0`, `OV9_2`, `OV9_4`, plus the 1 `OV9_1` text fix) are individually toggled from `patch_config.json`:
 
 | Patch | Location | Original | Patched | Effect |
 | --- | --- | --- | --- | --- |
@@ -112,6 +112,7 @@ Eight surgical patches in `ARM9` (plus the 2 text fixes) and fifteen in-place pa
 | Async File Read Budget | `ARM9:0x0210AE38` | `00 28 00 00` (`10 KB/tick`) | `00 00 0A 00` (`640 KB/tick`) | Removes 10 KB/tick throttle in `CMemoryFile` & `CNarcFile` |
 | `CSplitMemoryFile::ctor` | `ARM9:0x02073C3C` | `89 02` (`lsls r1, r1, #0xa` = 5 KB) | `09 04` (`lsls r1, r1, #0x10` = 320 KB) | Removes 5 KB/tick split-file throttle (26 asset-loader sites) |
 | `OS_GetInitArenaLo(ITCM)` | `ARM9:0x020CA358` | `00 de ff 01` (`0x01FFDE00`) | `08 df ff 01` (`0x01FFDF08`) | Keeps NitroSDK ITCM arena low-bound consistent with Autoload Entry 2 |
+| Battle Fate popup width (`renkei6`) | `ARM9:0x020B78A4, 0x020B78C6` | `28 20` / `f4 35` (`W=40 px`, `+0xF4=0x11C`) | `30 20` / `ec 35` (`W=48 px`, `+0xEC=0x11C`) | Widens BG3 Thread of Fate text canvas from 5 -> 6 tiles (`X=32..79`, before count widget at `X=80`) so `Family`/`Friend`/`Strife`/`Loner Lv1–9` (41–44 px) never clip |
 | Title Screen dtors (×2) | `OV9_4:0x0214337C, 0x0214340C` | `89 02` (`0x0A << 10` = 10 KB) | `09 04` (`0x0A << 16` = 640 KB) | Prevents Title Screen exit from resetting `0x0210AE38` back to 10 KB/tick |
 | Field Warp SE waits (×2) | `OV9_2:0x0214C9F4, 0x0214CA02` | `3b d0` / `34 d0` (`beq #0x214ca6e`) | `c0 46` (`nop`) | Starts map load immediately; Field dtor (`0x02043FC4`) cleanly stops SE channels 3–11 before bank unload (cuts door SE short safely) |
 | Field Player `B` slow-walk | `OV9_2:0x02146640` | `06 d0` (`beq #0x2146650`) | `06 e0` (`b #0x2146650`) | Disables held-`B` slow walk (`[player + 0x454] |= 2`) so Run animation stays active |

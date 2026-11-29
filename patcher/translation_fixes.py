@@ -11,6 +11,8 @@ static UI tables (.msb):
   2. Untranslated live text, broken escapes/tags & binary UI bugs:
      - ARM9 @ 0x02101C30 (untranslated Japanese Arena fight #2 message)
      - ARM9 @ 0x02116160 (untranslated '非表示' UI fallback -> 'Hidden')
+     - ARM9 @ 0x020B78A4, 0x020B78C6 (battle Thread of Fate popup text window
+       widened 40 px -> 48 px so Family/Friend/Strife/Loner Lv1-9 never clip)
      - OV9_1 @ 0x02174A0C (double leading apostrophe "''%s' learned!")
      - data/script/field/2rp.scripb str#5 (untranslated '５００ＭＰを手に入れた！')
      - data/msg/MUESE1.mst #217 (broken fullwidth closing paren in '(主人公名）')
@@ -55,6 +57,24 @@ ARM9_TEXT_PATCHES: dict[str, tuple[int, bytes, bytes]] = {
         0x02116160,
         '非表示'.encode('cp932') + b'\x00\x00',
         b'Hidden\x00\x00',
+    ),
+    # Battle Thread of Fate popup (renkei6.NCGR on BG2, text on BG3 @ X=+32):
+    # Vanilla allocates W=0x28 (40 px = 5 tiles, X=32..71), clipping Family Lv1-9 (41-44 px),
+    # Friend Lv2-9 (43 px), Strife Lv2-9 (42 px), and Loner Lv2-9 (41 px) in system.NFTR (hSpace=1).
+    # Widening to W=0x30 (48 px = 6 tiles, X=32..79) uses the free BG3 tile before the count
+    # widget at X=+80 (0x50); all 72 Fate names (max 44 px -> X=32..75) stay inside the cream
+    # area (X=30..76) before the dark box border at X=77.
+    'battle_fate_popup_width': (
+        0x020B78A4,
+        b'\x28\x20',  # movs r0, #0x28 (40 px; also spilled to [sp, #0x38])
+        b'\x30\x20',  # movs r0, #0x30 (48 px)
+    ),
+    # Compensate [sp, #0x38] reuse when computing InitTextWindow vtable offset (0x11C):
+    # vanilla 0x28 + 0xF4 = 0x11C -> patched 0x30 + 0xEC = 0x11C.
+    'battle_fate_popup_vtable_comp': (
+        0x020B78C6,
+        b'\xf4\x35',  # adds r5, #0xf4
+        b'\xec\x35',  # adds r5, #0xec
     ),
 }
 

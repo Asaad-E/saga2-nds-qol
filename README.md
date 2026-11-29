@@ -47,6 +47,7 @@ Fixes every confirmed bug uncovered by a full binary/NFTR/disassembly audit of a
 - **Untranslated live text, broken tags/escapes & hardcoded UI bugs:**
   - `ARM9 @ 0x02101C30`: translated missing Japanese Arena fight #2 dialogue (`なかなかやるな。\n次は、第２戦目だ！` -> `Not bad.\nNext is fight number 2!`).
   - `ARM9 @ 0x02116160`: translated UI fallback label (`非表示` -> `Hidden`).
+  - `ARM9 @ 0x020B78A4, 0x020B78C6`: widened the in-battle Thread of Fate popup (`renkei6`) BG3 text canvas from **40 px (`0x28`) -> 48 px (`0x30`)** (keeping `InitTextWindow` vtable offset `0x11C` intact) so `Family Lv1–9` (44 px), `Friend Lv2–9` (43 px), `Strife Lv2–9` (42 px), and `Loner Lv2–9` (41 px) display completely without clipping the level digit.
   - `OV9_1 @ 0x02174A0C`: removed stray double leading apostrophe (`"''%s' learned!"` -> `"'%s' learned!"`).
   - `data/script/field/2rp.scripb str#5`: translated `'５００ＭＰを手に入れた！'` -> `'500 MP obtained!'`.
   - `data/msg/MUESE1.mst #217`: fixed fullwidth closing paren in `(主人公名）` -> `(主人公名)` so name substitution works in `ARM9 @ 0x0204DB0C`.

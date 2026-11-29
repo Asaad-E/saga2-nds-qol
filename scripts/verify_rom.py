@@ -366,10 +366,27 @@ def verify(
 
         w02 = parse_dmst_full(read_nfs('data/msg/world_002.mst'))
         assert w02[45][0].decode('cp932') == 'Relic "Ice Crystal" obtained!', f'world_002 #45 wrong: {w02[45][0]!r}'
+
+        # Verify battle Thread of Fate popup width (renkei6, ARM9 @ 0x020B78A4 / 0x020B78C6)
+        # fits all 72 Thread of Fate item names (item_help.bin #456, #479..#549) inside the
+        # 48 px BG3 canvas (X=32..79) and inside the 45 px visible cream area (X=32..76).
+        sys_f = parse_nftr(read_nfs('data/font/system.NFTR'))
+        fate_w = arm9[0x020B78A4 - arm9_ram]
+        fate_vt_add = arm9[0x020B78C6 - arm9_ram]
+        assert fate_w == 0x30 and (fate_w + fate_vt_add) == 0x11C, (
+            f'Battle Fate popup width/vtable mismatch: W={fate_w:#x}, vtable={fate_w + fate_vt_add:#x}'
+        )
+        item_help = parse_dngc(read_nfs('data/item/item_help.bin'))
+        fate_ids = [456, *range(479, 550)]
+        max_fate_px = max(measure_px(item_help[idx][0], sys_f, 1) - 1 for idx in fate_ids)
+        assert max_fate_px <= 45 and max_fate_px <= fate_w, (
+            f'Thread of Fate popup overflow: max={max_fate_px}px (canvas={fate_w}px, cream=45px)'
+        )
         print(
             f'[OK] All translation fixes verified across {len(DCPB_SLOT_FIXES)} scripts, '
             f'{len(DNGC_FIXES)} DNGC tables, {len(MSB_SLOT_FIXES)} MSB, and {checked_dmst_slots} DMST dialogue slots '
-            f'(max line={max_dmst_w}px <= {MAX_DMST_LINE_PX}px, max lines/page={max_dmst_l}, 0 bad escapes/tags).'
+            f'(max line={max_dmst_w}px <= {MAX_DMST_LINE_PX}px, max lines/page={max_dmst_l}, '
+            f'battle Fate popup max={max_fate_px}px <= {fate_w}px, 0 bad escapes/tags).'
         )
 
     # 6. Optional xdelta3 round-trip check
