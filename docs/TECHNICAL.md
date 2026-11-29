@@ -77,10 +77,11 @@ Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`, `CInputDevic
 | 1 | `ARM9:0x02000D3A` | `7bf0 b7f9` (`bl #0x0207c0ac`) | `fast_60fps_hook` | Steps Frame Clock by +1 VBlank (60 FPS = 2.0x) in Battle (`R`) and loading/transitions while keeping active Field at rock-solid 30 FPS |
 | 2 | `OV9_2:0x021420FC` | `3021 525e` (`movs r1,#0x30; ldrsh r2,[r2,r1]`) | `sym_dist_spawn` | Scales positive symbol spawn draw distance at read time by `enemy_draw_distance_multiplier` (clamped to `0x7FFF`; `-1` preserved) without mutating `SymbolInfo` |
 | 3 | `OV9_2:0x02142606` | `3020 295e` (`movs r0,#0x30; ldrsh r1,[r5,r0]`) | `sym_dist_cull` | Scales live enemy (`state != 8`) draw distance at read time; defeated enemies (`state == 8`) keep exact unmodified vanilla distance so respawn remains 100% vanilla |
-| 4 | `OV9_2:0x02144BFA` | `2858 8007` | `scale_field_speed` | Scales Player & Vehicle Field speed by `field_b_speed_percent` (`1..200%`, default `+30%`) via Q7/Q6 fixed-point (`lsls #1` for `100%`) while holding `B` in active free-roam (`state == 0x00124F84`, no event/dialogue) at 30 FPS |
+| 4 | `OV9_2:0x02144BFA` | `2858 8007` | `scale_field_speed` | Scales Player & Vehicle Field speed by `field_b_speed_percent` (`1..200%`, default `+60%`) via Q7/Q6 fixed-point (`lsls #1` for `100%`) while holding `B` in active free-roam (`state == 0x00124F84`, no event/dialogue) at 30 FPS |
 | 5 | `OV9_2:0x02144E26` | `0a98 8002` | `field_sym_spd_a` | Syncs Enemy Symbol movement helper (`0x02144D90`, 5 states) to the exact same Hold-`B` multiplier |
 | 6 | `OV9_2:0x021455F4` | `131c 8002` | `field_sym_spd_b` | Syncs Enemy Symbol charge/special (`0x6B`) movement (`0x0214555C`) to the exact same Hold-`B` multiplier |
 | 7 | `OV9_2:0x02145D7C` | `1201 0002` | `field_sym_spd_c` | Syncs Enemy Symbol chase (State 5) & patrol (State 4) commit (`0x02145CC0`) to the exact same Hold-`B` multiplier |
+| 8 | `OV9_2:0x02144C12` | `0e90 02e0` | `scale_field_speed` | Scales lava/damage-floor per-tick FX32 HP delta (`-0x1000`, hooked from `0x021441FC` -> `0x02144C02`) when moving (`[player + 0x454] & 1`) while holding `B`, matching vanilla total damage across lava to 1/4096 HP |
 
 ### Execution Flow of `fast_60fps_hook` (`0x01FFDE00`)
 1. Load `r4 = *(0x02121C8C)` (`app*`); fall back to vanilla `Clock_StepFrame()` if `NULL`.
@@ -115,6 +116,7 @@ Eight surgical patches in `ARM9` (plus the 2 text fixes) and fifteen in-place pa
 | Field Warp SE waits (×2) | `OV9_2:0x0214C9F4, 0x0214CA02` | `3b d0` / `34 d0` (`beq #0x214ca6e`) | `c0 46` (`nop`) | Starts map load immediately; Field dtor (`0x02043FC4`) cleanly stops SE channels 3–11 before bank unload (cuts door SE short safely) |
 | Field Player `B` slow-walk | `OV9_2:0x02146640` | `06 d0` (`beq #0x2146650`) | `06 e0` (`b #0x2146650`) | Disables held-`B` slow walk (`[player + 0x454] |= 2`) so Run animation stays active |
 | Field Player speed wrapper | `OV9_2:0x02144BF8, 0x02144BFE` | `5f 48` / `c0 0f 01 d1` | `20 1c` / `0e 90 0c e0` | Routes Player/Vehicle speed `r4` through `scale_field_speed` at `0x02144BFA` |
+| Field Lava damage scaling | `OV9_2:0x021441FC` & `0x02144C02..0x02144C19` | `ac49 0691` / dead slow-walk bytes | `bl 0x02144C02` + inline moving check -> `bl scale_field_speed` | Compensates frame-based lava damage (`-0x1000` FX32 HP/loop) when moving with `B` held (standing still stays `1.0x`) |
 | Field Player sub-step col | `OV9_2:0x02145E3C` | `08 d0` (`beq #0x2145e50`) | `c0 46` (`nop`) | Enables built-in `0x2800` (2.5-unit) collision sub-stepper for Player too (zero wall clipping at boosted speeds) |
 | Field Symbol fallback dist (×3) | `OV9_2:0x02142670, 80, 90` | `19 20 00 01` (`0x19 << 4` = 400) | dynamic `movs r0, #imm8; lsls r0, #sh` | Scales X/Y/Z `-1` fallback distance threshold to `round(400 * mult)` (default `800` = `0xC8 << 2`) |
 | Field <-> Camp fades (×4) | `OV9_2:0x0214C9B6, 0x02148E80` & `OV9_0:0x0213F104, 0x02149504` | `08 22` / `0f 22` (`8` / `15` frames) | `01 22` (`1` frame) | Instant 1-frame fade (16.7 ms at 60 FPS) when opening/closing Camp |

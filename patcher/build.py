@@ -30,6 +30,7 @@ from .battle_2x_asm import (
     select_ov9_patches,
 )
 from .config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
+from .minimap_fix import MINIMAP_MARK_FILE, patch_minimap_enemy_dot
 from .nitrofs import crc16_nds, parse_nftr, parse_nitrofs
 from .translation_fixes import (
     ARM9_TEXT_PATCHES,
@@ -74,6 +75,7 @@ def _format_options_summary(options: PatchOptions) -> str:
             if options.enemy_draw_distance_enabled
             else '  enemy_draw_distance    : OFF (1.0x vanilla)'
         ),
+        f'  compact_minimap_dot    : {"ON (4 px diameter)" if options.compact_minimap_enemy_dot else "OFF (8 px vanilla)"}',
     ]
     return '\n'.join(lines)
 
@@ -143,6 +145,12 @@ def patch_rom_bytes(
             )
     elif verbose:
         print('\n[2/4] EN v2.12 translation bug fixes: SKIPPED (disabled in config)')
+
+    # 2b. Compact 4 px minimap enemy marker sprite (Eye of Truth)
+    if options.compact_minimap_enemy_dot:
+        patched_files[MINIMAP_MARK_FILE] = patch_minimap_enemy_dot(read_nfs(MINIMAP_MARK_FILE))
+        if verbose:
+            print(f'\n[2b] Compact 4 px minimap enemy dot: patched {MINIMAP_MARK_FILE} Cell 15 (8 px -> 4 px).')
 
     # 3. Assemble ITCM payload (only if any ITCM-dependent option is enabled)
     patch_base = 0

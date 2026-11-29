@@ -10,9 +10,10 @@
     "translation_bug_fixes": true,
     "battle_r_60fps": true,
     "field_b_speed": true,
-    "field_b_speed_percent": 30,
+    "field_b_speed_percent": 60,
     "fast_loading_60fps": true,
     "fast_menus_and_fades": true,
-    "enemy_draw_distance_multiplier": 2.0
+    "enemy_draw_distance_multiplier": 2.0,
+    "compact_minimap_enemy_dot": true
   }
 }

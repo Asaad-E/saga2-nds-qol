@@ -17,15 +17,17 @@ See [docs/TUTORIAL_CHANGES.md](docs/TUTORIAL_CHANGES.md) for the complete breakd
 - **Battle (`scene_id == 3`) — Hold `R` for Native 60 FPS (2.0x speed):**
   - Steps the frame clock by **1 VBlank instead of 2** via a 4-byte `BL` hook on `Clock_StepFrame` (`ARM9 @ 0x02000D3A`) in zero-wait-state ITCM (`0x01FFDE00`, 0 bytes BSS).
   - Preserves any vanilla `<= 1` VBlank mode, keeps BGM at 1x, keeps the play-time clock exact, and automatically disables during Wireless/Multiplayer or soft-reset (`L + R + START + SELECT`).
-- **Field / Dungeons / Towns (`scene_id == 2`) — Hold `B` for Synced Fast Movement at Rock-Solid 30 FPS (Configurable `+1%` to `+200%`, Default `+30%`):**
+- **Field / Dungeons / Towns (`scene_id == 2`) — Hold `B` for Synced Fast Movement at Rock-Solid 30 FPS (Configurable `+1%` to `+200%`, Default `+60%`):**
   - On real DS/DSi hardware, Field's 3D scene frequently exceeds the 16.67 ms (60 FPS) VBlank budget, so unlocking 60 FPS in Field drops back to 30 FPS on most maps.
-  - Instead, active Field stays at **rock-solid 30 FPS** and holding **`B`** scales **both** Player/Vehicle movement (`OV9_2 @ 0x02144BFA`) **and** all 3 Enemy Symbol movement paths (`OV9_2 @ 0x02144E26, 0x021455F4, 0x02145D7C`) identically by the configured `field_b_speed_percent` (default **`+30%`** / `1.297x`; configurable anywhere from `1` to `200`, e.g., `100` = exact `2.0x`).
+  - Instead, active Field stays at **rock-solid 30 FPS** and holding **`B`** scales **both** Player/Vehicle movement (`OV9_2 @ 0x02144BFA`) **and** all 3 Enemy Symbol movement paths (`OV9_2 @ 0x02144E26, 0x021455F4, 0x02145D7C`) identically by the configured `field_b_speed_percent` (default **`+60%`** / `1.602x`; configurable anywhere from `1` to `200`, e.g., `100` = exact `2.0x`).
   - **100% fair monster dodging:** enemies patrol, wander, charge, and chase at the exact same ratio while `B` is held — shortening walking time without giving an unfair speed advantage.
+  - **Exact vanilla lava / damage-floor compensation (`OV9_2 @ 0x021441FC` -> `0x02144C02`):** because lava/damage floors tick on a fixed frame timer (`-1.0` HP in FX32 per effect loop) rather than per step, crossing lava faster would otherwise deal less total damage. When moving (`[player + 0x454] & 1`) while holding `B`, each lava tick scales its FX32 HP delta by the exact same `scale_field_speed` multiplier (standing still stays `1.0x`), keeping total HP lost across lava 100% identical to vanilla.
   - **Zero wall clipping:** enables the engine's built-in `0x2800` (2.5-unit) collision sub-stepper for the Player (`OV9_2 @ 0x02145E3C`), automatically splitting boosted steps into normal collision sub-steps.
   - **Cutscene/dialogue/menu safe:** strictly gated on active free-roam Field (`state == 0x00124F84`) with no active event/dialogue (`*(u32*)(*(u32*)0x02125220) & 1 == 0`). `B` slow-walk is disabled (`OV9_2 @ 0x02146640`) so the Run animation stays active, while `B` = Cancel works normally everywhere.
 
-### 3. Faster Menus, Fades, Loading Screens & Configurable Enemy Draw Distance (Default `2.0x`)
-Eliminates artificial stalls and extends field enemy visibility without changing gameplay balance:
+### 3. Faster Menus, Fades, Loading Screens, Enemy Draw Distance & Compact Minimap Dot
+Eliminates artificial stalls, improves minimap readability, and extends field enemy visibility without changing gameplay balance:
+- **Compact 4 px Eye of Truth minimap enemy dot (`compact_minimap_enemy_dot`, default `true`):** shrinks Cell 15 of `data/menu/cel/mark.NCGR` from an 8 px diameter orb down to a crisp centered 4 px diameter dot using the existing palette so dense corridors remain easy to read.
 - **Ultra-fast Field <-> Camp menu open/close (Approach 3):**
   - **Deterministic 60 FPS during transitions:** `fast_60fps_hook` automatically runs at native 60 FPS strictly during scene-swap frames (`app->active_scene == NULL`), Field init/load/exit states (`0x00124F80..0x00124F83`, `0x00124FE4..0x00124FE7`), and Camp init/load/exit states (`0x00155CC0..0x00155CC4`, `0x00155DEF..0x00155DF1`) — returning immediately to 30 FPS the instant active gameplay or menu control begins.
   - **1-frame Field <-> Camp fades (`OV9_2 @ 0x0214C9B6, 0x02148E80` + `OV9_0 @ 0x0213F104, 0x02149504`):** reduces Field/Camp open & close fade durations from 8–15 frames down to 1 frame (16.7 ms at 60 FPS).
@@ -86,11 +88,12 @@ Every feature can be toggled or tuned in [`patch_config.json`](patch_config.json
 | `tutorial_text_fix` | `true` | Tutorial NPC overflow, typo & orphan-page fixes |
 | `translation_bug_fixes` | `true` | Full EN v2.12 script, binary, overflow, MSB & typo pass |
 | `battle_r_60fps` | `true` | Hold `R` in Battle for native 60 FPS (2.0x speed) |
-| `field_b_speed` | `true` | Hold `B` in Field for synced player + enemy speedup at 30 FPS |
-| `field_b_speed_percent` | `30` | Hold-`B` speed boost percentage (`1..200`; `30` = `+30%` / `1.297x`, `100` = exact `2.0x`) |
+| `field_b_speed` | `true` | Hold `B` in Field for synced player + enemy speedup at 30 FPS (with exact vanilla lava compensation) |
+| `field_b_speed_percent` | `60` | Hold-`B` speed boost percentage (`1..200`; `60` = `+60%` / `1.602x`, `100` = exact `2.0x`) |
 | `fast_loading_60fps` | `true` | 640 KB/tick async loading, 320 KB/tick split files, door SE skip & auto-60 FPS transitions |
 | `fast_menus_and_fades` | `true` | 4x faster screen/blend fades, 1-frame sliding windows & 1-frame Field <-> Camp fades |
 | `enemy_draw_distance_multiplier` | `2.0` | Live enemy draw distance multiplier (`1.0..8.0`; `1.0` = vanilla/off; defeated respawn stays vanilla) |
+| `compact_minimap_enemy_dot` | `true` | Shrink Eye of Truth minimap enemy dot (`mark.NCGR` Cell 15) from 8 px to 4 px diameter |
 
 On Windows, simply edit `patch_config.json` and double-click or run [`build.bat`](build.bat) (builds the ROM, emits `.xdelta`, and runs full verification):
 

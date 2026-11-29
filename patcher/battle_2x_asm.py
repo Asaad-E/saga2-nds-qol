@@ -31,6 +31,10 @@ HOOK_SITES: dict[str, tuple[int, bytes, str]] = {
 #   4. OV9_2 @ 0x02144E26: Enemy symbol waypoint/patrol/wander/return movement helper, synced.
 #   5. OV9_2 @ 0x021455F4: Enemy symbol special/charge (`0x6B`) movement, synced.
 #   6. OV9_2 @ 0x02145D7C: Enemy symbol chase (State 5) & patrol (State 4) commit, synced.
+#   7. OV9_2 @ 0x02144C12: Lava / damage-floor per-tick FX32 HP delta scaling (inside the
+#      dead B-slow-walk gap 0x02144C02..0x02144C19, called from 0x021441FC). When moving
+#      while holding B, scales -0x1000 (-1.0 HP) by the exact same speed multiplier so
+#      total HP lost crossing lava is 100% identical to vanilla (standing still stays 1.0x).
 OV9_HOOK_SITES: dict[str, tuple[int, int, bytes, str]] = {
     'ov9_2_sym_spawn_dist': (2, 0x021420FC, bytes.fromhex('3021525e'), 'sym_dist_spawn'),
     'ov9_2_sym_cull_respawn': (2, 0x02142606, bytes.fromhex('3020295e'), 'sym_dist_cull'),
@@ -38,6 +42,7 @@ OV9_HOOK_SITES: dict[str, tuple[int, int, bytes, str]] = {
     'ov9_2_sym_speed_a': (2, 0x02144E26, bytes.fromhex('0a988002'), 'field_sym_spd_a'),
     'ov9_2_sym_speed_b': (2, 0x021455F4, bytes.fromhex('131c8002'), 'field_sym_spd_b'),
     'ov9_2_sym_speed_c': (2, 0x02145D7C, bytes.fromhex('12010002'), 'field_sym_spd_c'),
+    'ov9_2_lava_dmg_scale': (2, 0x02144C12, bytes.fromhex('0e9002e0'), 'scale_field_speed'),
 }
 
 # Surgical ARM9 patches for faster menus, fades, file loading & ITCM arena metadata:
@@ -105,6 +110,14 @@ OVERLAY_PATCHES: dict[str, tuple[int, int, bytes, bytes]] = {
     'ov9_2_b_no_slow_walk': (2, 0x02146640, bytes.fromhex('06d0'), bytes.fromhex('06e0')),
     'ov9_2_player_spd_pre': (2, 0x02144BF8, bytes.fromhex('5f48'), bytes.fromhex('201c')),
     'ov9_2_player_spd_post': (2, 0x02144BFE, bytes.fromhex('c00f01d1'), bytes.fromhex('0e900ce0')),
+    'ov9_2_lava_dmg_call': (2, 0x021441FC, bytes.fromhex('ac490691'), bytes.fromhex('00f001fd')),
+    'ov9_2_lava_dmg_pre': (
+        2,
+        0x02144C02,
+        bytes.fromhex('0e940ae00020305e002803d101200003'),
+        bytes.fromhex('01b50120000340425b496958490801d3'),
+    ),
+    'ov9_2_lava_dmg_post': (2, 0x02144C16, bytes.fromhex('06208002'), bytes.fromhex('089001bd')),
     'ov9_2_player_substep_col': (2, 0x02145E3C, bytes.fromhex('08d0'), bytes.fromhex('c046')),
     'ov9_2_field_to_camp_fade': (2, 0x0214C9B6, bytes.fromhex('0822'), bytes.fromhex('0122')),
     'ov9_2_field_fade_in': (2, 0x02148E80, bytes.fromhex('0822'), bytes.fromhex('0122')),
@@ -184,7 +197,13 @@ def select_ov9_hooks(options: PatchOptions) -> dict[str, tuple[int, int, bytes, 
         out['ov9_2_sym_spawn_dist'] = OV9_HOOK_SITES['ov9_2_sym_spawn_dist']
         out['ov9_2_sym_cull_respawn'] = OV9_HOOK_SITES['ov9_2_sym_cull_respawn']
     if options.field_b_speed:
-        for k in ('ov9_2_player_b_speed', 'ov9_2_sym_speed_a', 'ov9_2_sym_speed_b', 'ov9_2_sym_speed_c'):
+        for k in (
+            'ov9_2_player_b_speed',
+            'ov9_2_sym_speed_a',
+            'ov9_2_sym_speed_b',
+            'ov9_2_sym_speed_c',
+            'ov9_2_lava_dmg_scale',
+        ):
             out[k] = OV9_HOOK_SITES[k]
     return out
 
@@ -225,6 +244,9 @@ def select_ov9_patches(options: PatchOptions) -> dict[str, tuple[int, int, bytes
             'ov9_2_b_no_slow_walk',
             'ov9_2_player_spd_pre',
             'ov9_2_player_spd_post',
+            'ov9_2_lava_dmg_call',
+            'ov9_2_lava_dmg_pre',
+            'ov9_2_lava_dmg_post',
             'ov9_2_player_substep_col',
         ):
             out[k] = OVERLAY_PATCHES[k]
