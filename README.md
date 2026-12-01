@@ -27,7 +27,7 @@ See [docs/TUTORIAL_CHANGES.md](docs/TUTORIAL_CHANGES.md) for the complete breakd
 
 ### 3. Faster Menus, Fades, Loading Screens, Enemy Draw Distance & Compact Minimap Dot
 Eliminates artificial stalls, improves minimap readability, and extends field enemy visibility without changing gameplay balance:
-- **Configurable Eye of Truth minimap enemy dot size (`minimap_enemy_dot_size`, `1..8`, default `4`):** resizes Cell 15 of `data/menu/cel/mark.NCGR` from its vanilla 8 px orb (`8` = vanilla/off) to any centered pixel-art diameter (`1`–`7` px, default `4` px) using the existing palette so dense corridors remain easy to read.
+- **Configurable Eye of Truth minimap enemy dot radius (`minimap_enemy_dot_radius`, `0.5..4.0` in `0.5` px steps, default `3`):** resizes Cell 15 of `data/menu/cel/mark.NCGR` from its vanilla 4 px radius / 8 px diameter orb (`4` = vanilla/off) to any centered pixel-art radius (`0.5`–`3.5` px, default `3` px radius = `6` px diameter) using the existing palette so dense corridors remain easy to read.
 - **Ultra-fast Field <-> Camp menu open/close (Approach 3):**
   - **Deterministic 60 FPS during transitions:** `fast_60fps_hook` automatically runs at native 60 FPS strictly during scene-swap frames (`app->active_scene == NULL`), Field init/load/exit states (`0x00124F80..0x00124F83`, `0x00124FE4..0x00124FE7`), and Camp init/load/exit states (`0x00155CC0..0x00155CC4`, `0x00155DEF..0x00155DF1`) — returning immediately to 30 FPS the instant active gameplay or menu control begins.
   - **1-frame Field <-> Camp fades (`OV9_2 @ 0x0214C9B6, 0x02148E80` + `OV9_0 @ 0x0213F104, 0x02149504`):** reduces Field/Camp open & close fade durations from 8–15 frames down to 1 frame (16.7 ms at 60 FPS).
@@ -94,7 +94,7 @@ Every feature can be toggled or tuned in [`patch_config.json`](patch_config.json
 | `fast_loading_60fps` | `true` | 640 KB/tick async loading, 320 KB/tick split files, door SE skip & auto-60 FPS transitions |
 | `fast_menus_and_fades` | `true` | 4x faster screen/blend fades, 1-frame sliding windows & 1-frame Field <-> Camp fades |
 | `enemy_draw_distance_multiplier` | `2.0` | Live enemy draw distance multiplier (`1.0..8.0`; `1.0` = vanilla/off; defeated respawn stays vanilla) |
-| `minimap_enemy_dot_size` | `4` | Eye of Truth minimap enemy dot diameter in pixels (`1..8`; `8` = vanilla/off, `4` = 4 px centered dot) |
+| `minimap_enemy_dot_radius` | `3` | Eye of Truth minimap enemy dot radius in pixels (`0.5..4.0` in `0.5` steps; `4` = vanilla/off, `3` = 3 px radius / 6 px diameter) |
 
 On Windows, simply edit `patch_config.json` and double-click or run [`build.bat`](build.bat) (builds the ROM, emits `.xdelta`, and runs full verification):
 

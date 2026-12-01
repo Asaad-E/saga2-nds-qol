@@ -274,13 +274,14 @@ def verify(
     # 4d. Verify minimap enemy dot sprite (Cell 15 of data/menu/cel/mark.NCGR)
     mark_ncgr = read_nfs(MINIMAP_MARK_FILE)
     actual_dot = mark_ncgr[ENEMY_DOT_TILE_OFFSET : ENEMY_DOT_TILE_OFFSET + 64]
-    expected_dot = build_enemy_dot_tile(options.minimap_enemy_dot_size)
+    expected_dot = build_enemy_dot_tile(options.minimap_enemy_dot_radius)
     assert actual_dot == expected_dot, (
-        f'{MINIMAP_MARK_FILE} Cell 15 mismatch (size={options.minimap_enemy_dot_size}px)!'
+        f'{MINIMAP_MARK_FILE} Cell 15 mismatch (radius={options.minimap_enemy_dot_radius:g}px)!'
     )
     print(
         f'[OK] Minimap enemy dot ({MINIMAP_MARK_FILE} Cell 15) verified: '
-        f'{options.minimap_enemy_dot_size} px'
+        f'radius {options.minimap_enemy_dot_radius:g} px '
+        f'(diameter {options.minimap_enemy_dot_diameter} px)'
         f'{" (vanilla)" if not options.minimap_enemy_dot_enabled else ""}.'
     )
 

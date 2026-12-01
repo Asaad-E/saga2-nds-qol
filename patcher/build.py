@@ -76,9 +76,10 @@ def _format_options_summary(options: PatchOptions) -> str:
             else '  enemy_draw_distance    : OFF (1.0x vanilla)'
         ),
         (
-            f'  minimap_enemy_dot_size : {options.minimap_enemy_dot_size} px'
+            f'  minimap_enemy_dot_rad  : {options.minimap_enemy_dot_radius:g} px '
+            f'(diameter {options.minimap_enemy_dot_diameter} px)'
             if options.minimap_enemy_dot_enabled
-            else '  minimap_enemy_dot_size : 8 px (vanilla/off)'
+            else '  minimap_enemy_dot_rad  : 4 px (diameter 8 px, vanilla/off)'
         ),
     ]
     return '\n'.join(lines)
@@ -154,12 +155,13 @@ def patch_rom_bytes(
     if options.minimap_enemy_dot_enabled:
         patched_files[MINIMAP_MARK_FILE] = patch_minimap_enemy_dot(
             read_nfs(MINIMAP_MARK_FILE),
-            options.minimap_enemy_dot_size,
+            options.minimap_enemy_dot_radius,
         )
         if verbose:
             print(
                 f'\n[2b] Minimap enemy dot: patched {MINIMAP_MARK_FILE} Cell 15 '
-                f'(8 px -> {options.minimap_enemy_dot_size} px).'
+                f'(radius 4 px -> {options.minimap_enemy_dot_radius:g} px, '
+                f'diameter {options.minimap_enemy_dot_diameter} px).'
             )
 
     # 3. Assemble ITCM payload (only if any ITCM-dependent option is enabled)

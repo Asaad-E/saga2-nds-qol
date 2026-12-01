@@ -22,7 +22,7 @@ class PatchOptions:
     fast_loading_60fps: bool = True
     fast_menus_and_fades: bool = True
     enemy_draw_distance_multiplier: float = 2.0
-    minimap_enemy_dot_size: int = 4
+    minimap_enemy_dot_radius: float = 3.0
 
     def __post_init__(self) -> None:
         for name in (
@@ -48,16 +48,26 @@ class PatchOptions:
                 f'(1.0 = vanilla/off), got {mult!r}'
             )
         object.__setattr__(self, 'enemy_draw_distance_multiplier', float(mult))
-        dot = self.minimap_enemy_dot_size
-        if isinstance(dot, bool) or not isinstance(dot, int) or not (1 <= dot <= 8):
+        rad = self.minimap_enemy_dot_radius
+        if (
+            isinstance(rad, bool)
+            or not isinstance(rad, (int, float))
+            or not (float(rad) * 2.0).is_integer()
+            or not (1 <= int(float(rad) * 2.0) <= 8)
+        ):
             raise ValueError(
-                f"Option 'minimap_enemy_dot_size' must be an integer between 1 and 8 "
-                f'(8 = vanilla/off), got {dot!r}'
+                f"Option 'minimap_enemy_dot_radius' must be a number between 0.5 and 4.0 "
+                f'in 0.5 px steps (4 = vanilla/off), got {rad!r}'
             )
+        object.__setattr__(self, 'minimap_enemy_dot_radius', float(rad))
+
+    @property
+    def minimap_enemy_dot_diameter(self) -> int:
+        return int(round(self.minimap_enemy_dot_radius * 2.0))
 
     @property
     def minimap_enemy_dot_enabled(self) -> bool:
-        return self.minimap_enemy_dot_size < 8
+        return self.minimap_enemy_dot_diameter < 8
 
     @property
     def enemy_draw_distance_enabled(self) -> bool:
