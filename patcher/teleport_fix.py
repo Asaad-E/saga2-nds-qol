@@ -7,9 +7,9 @@ entire Teleport UI in `0x020A53C8..0x020A5D88` and `0x020AC490..0x020AC560`):
 - **Destination map:** `map#388` (`w10d02a03`, display name `"The Lowest Floor"` from
   `data/field/field_help.bin[388]`), immediately outside the Final Boss door (`map#238`
   `w10d02a02`, Last Defense System) and right next to the Energy Point.
-- **Coordinates & facing:** `x=-503, y=0, z=-2900, angle=0` — exact vanilla return spawn
-  from `field_exit.bin[238].exit[0]` (centered on the boss doorway, 51 units outside the
-  trigger box `z=-2951..-2987`, facing away from the door).
+- **Coordinates & facing:** `x=-503, y=0, z=-2800, angle=180` — dead-center of the flat
+  corridor (`x=-562..-447`, `y=0`, `z=-3035..-2690`), comfortably 151 units back from the
+  boss door trigger (`z=-2951..-2987`) and facing directly toward the door.
 - **Unlock flag:** `1071` — permanent event flag set unconditionally on entering
   `w10d02a01` at the bottom of Emergency Stairs (`w10d02a01.scripb @ 0x2E28`:
   `SYSCALL 0x15(1071, 1)`), never cleared anywhere in the game, and already set on any
@@ -33,11 +33,11 @@ EXPECTED_HEADER_U4 = 0x14  # offset of pointer table
 RECORD_FMT = '<HHHhhhHh'
 RECORD_SIZE = struct.calcsize(RECORD_FMT)  # 16 bytes
 
-# Entry #18: The Lowest Floor (w10d02a03, immediately outside the Final Boss door)
+# Entry #18: The Lowest Floor (w10d02a03, corridor facing the Final Boss door)
 FINAL_BOSS_TELEPORT_ID = 18
 FINAL_BOSS_MAP_ID = 388  # w10d02a03 ("The Lowest Floor")
-FINAL_BOSS_POS = (-503, 0, -2900)  # exact return spawn from map#238 exit[0]
-FINAL_BOSS_ANGLE = 0  # facing away from door trigger (z=-2951..-2987)
+FINAL_BOSS_POS = (-503, 0, -2800)  # centered in flat corridor (x=-562..-447, z=-3035..-2690)
+FINAL_BOSS_ANGLE = 180  # facing north (-z) directly toward the boss door
 FINAL_BOSS_UNLOCK_FLAG = 1071  # permanent "reached The Lowest Floor" flag
 
 FINAL_BOSS_TELEPORT_RECORD = (
