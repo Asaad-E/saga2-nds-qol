@@ -42,6 +42,7 @@ from patcher.battle_2x_asm import (
     select_ov9_patches,
 )
 from patcher.config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
+from patcher.energy_fix import expected_energy_files, verify_energy_scripts
 from patcher.minimap_fix import (
     ENEMY_DOT_TILE_OFFSET,
     MINIMAP_MARK_FILE,
@@ -123,6 +124,7 @@ def verify(
     ), 'ARM9 nitrocode footer mismatch!'
 
     files, _, _ = parse_nitrofs(out)
+    clean_files, _, _ = parse_nitrofs(src)
     fid_to_name = {fid: name for name, (fid, _, _) in files.items()}
     changed_fids = [
         fid
@@ -148,6 +150,10 @@ def verify(
     if options.minimap_enemy_dot_enabled:
         allowed_names.add(MINIMAP_MARK_FILE)
         required_names.add(MINIMAP_MARK_FILE)
+    if options.energy_extract_enabled:
+        ep_names = expected_energy_files(src, clean_files)
+        allowed_names |= ep_names
+        required_names |= ep_names
 
     unexpected = changed_names - allowed_names
     assert not unexpected, f'Unexpected FAT changes: {sorted(unexpected)}'
@@ -283,6 +289,14 @@ def verify(
         f'radius {options.minimap_enemy_dot_radius:g} px '
         f'(diameter {options.minimap_enemy_dot_diameter} px)'
         f'{" (vanilla)" if not options.minimap_enemy_dot_enabled else ""}.'
+    )
+
+    # 4e. Verify Energy Point extraction wait-time reduction (30 field scripts, 50 handlers)
+    ep_res = verify_energy_scripts(src, clean_files, out, files, options.energy_extract_reduction_percent)
+    print(
+        f'[OK] Energy Point extraction waits verified across {ep_res["files"]} scripts '
+        f'({ep_res["wait_sites"]} wait sites): '
+        f'{"-" + str(options.energy_extract_reduction_percent) + "%" if options.energy_extract_enabled else "vanilla (0%)"}.'
     )
 
     # 5. Read back Tutorial NPC text files and check pixel widths (if enabled)

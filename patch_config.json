@@ -14,6 +14,7 @@
     "fast_loading_60fps": true,
     "fast_menus_and_fades": true,
     "enemy_draw_distance_multiplier": 2.0,
-    "minimap_enemy_dot_radius": 3
+    "minimap_enemy_dot_radius": 3,
+    "energy_extract_reduction_percent": 40
   }
 }

@@ -30,6 +30,7 @@ from .battle_2x_asm import (
     select_ov9_patches,
 )
 from .config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
+from .energy_fix import patch_energy_scripts
 from .minimap_fix import MINIMAP_MARK_FILE, patch_minimap_enemy_dot
 from .nitrofs import crc16_nds, parse_nftr, parse_nitrofs
 from .translation_fixes import (
@@ -80,6 +81,11 @@ def _format_options_summary(options: PatchOptions) -> str:
             f'(diameter {options.minimap_enemy_dot_diameter} px)'
             if options.minimap_enemy_dot_enabled
             else '  minimap_enemy_dot_rad  : 4 px (diameter 8 px, vanilla/off)'
+        ),
+        (
+            f'  energy_extract_reduce  : -{options.energy_extract_reduction_percent}% wait time'
+            if options.energy_extract_enabled
+            else '  energy_extract_reduce  : OFF (0% vanilla)'
         ),
     ]
     return '\n'.join(lines)
@@ -162,6 +168,22 @@ def patch_rom_bytes(
                 f'\n[2b] Minimap enemy dot: patched {MINIMAP_MARK_FILE} Cell 15 '
                 f'(radius 4 px -> {options.minimap_enemy_dot_radius:g} px, '
                 f'diameter {options.minimap_enemy_dot_diameter} px).'
+            )
+
+    # 2c. Configurable Energy Point extraction wait-time reduction (30 field scripts, 50 handlers)
+    if options.energy_extract_enabled:
+        ep_patched, ep_stats = patch_energy_scripts(
+            bytes(rom),
+            files,
+            options.energy_extract_reduction_percent,
+            existing_patched=patched_files,
+        )
+        patched_files.update(ep_patched)
+        if verbose:
+            print(
+                f'\n[2c] Energy Point extraction: shortened {ep_stats["wait_sites"]} waits across '
+                f'{ep_stats["handlers"]} handlers in {ep_stats["files"]} field scripts '
+                f'(-{options.energy_extract_reduction_percent}%).'
             )
 
     # 3. Assemble ITCM payload (only if any ITCM-dependent option is enabled)

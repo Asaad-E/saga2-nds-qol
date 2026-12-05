@@ -23,6 +23,7 @@ class PatchOptions:
     fast_menus_and_fades: bool = True
     enemy_draw_distance_multiplier: float = 2.0
     minimap_enemy_dot_radius: float = 3.0
+    energy_extract_reduction_percent: int = 40
 
     def __post_init__(self) -> None:
         for name in (
@@ -60,6 +61,16 @@ class PatchOptions:
                 f'in 0.5 px steps (4 = vanilla/off), got {rad!r}'
             )
         object.__setattr__(self, 'minimap_enemy_dot_radius', float(rad))
+        ep_red = self.energy_extract_reduction_percent
+        if isinstance(ep_red, bool) or not isinstance(ep_red, int) or not (0 <= ep_red <= 90):
+            raise ValueError(
+                f"Option 'energy_extract_reduction_percent' must be an integer between 0 and 90 "
+                f'(0 = vanilla/off), got {ep_red!r}'
+            )
+
+    @property
+    def energy_extract_enabled(self) -> bool:
+        return self.energy_extract_reduction_percent > 0
 
     @property
     def minimap_enemy_dot_diameter(self) -> int:
