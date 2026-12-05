@@ -33,6 +33,14 @@ from .config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_con
 from .energy_fix import patch_energy_scripts
 from .minimap_fix import MINIMAP_MARK_FILE, patch_minimap_enemy_dot
 from .nitrofs import crc16_nds, parse_nftr, parse_nitrofs
+from .teleport_fix import (
+    FINAL_BOSS_ANGLE,
+    FINAL_BOSS_MAP_ID,
+    FINAL_BOSS_POS,
+    FINAL_BOSS_UNLOCK_FLAG,
+    TELEPORT_TABLE_FILE,
+    patch_teleport_table,
+)
 from .translation_fixes import (
     ARM9_TEXT_PATCHES,
     OV9_TEXT_PATCHES,
@@ -86,6 +94,11 @@ def _format_options_summary(options: PatchOptions) -> str:
             f'  energy_extract_reduce  : -{options.energy_extract_reduction_percent}% wait time'
             if options.energy_extract_enabled
             else '  energy_extract_reduce  : OFF (0% vanilla)'
+        ),
+        (
+            f'  final_boss_teleport    : ON ("The Lowest Floor" -> map#{FINAL_BOSS_MAP_ID}, flag {FINAL_BOSS_UNLOCK_FLAG})'
+            if options.final_boss_teleport
+            else '  final_boss_teleport    : OFF (vanilla 18 destinations)'
         ),
     ]
     return '\n'.join(lines)
@@ -184,6 +197,16 @@ def patch_rom_bytes(
                 f'\n[2c] Energy Point extraction: shortened {ep_stats["wait_sites"]} waits across '
                 f'{ep_stats["handlers"]} handlers in {ep_stats["files"]} field scripts '
                 f'(-{options.energy_extract_reduction_percent}%).'
+            )
+
+    # 2d. Optional Final Boss ("The Lowest Floor") Teleport destination
+    if options.final_boss_teleport:
+        patched_files[TELEPORT_TABLE_FILE] = patch_teleport_table(read_nfs(TELEPORT_TABLE_FILE))
+        if verbose:
+            print(
+                f'\n[2d] Final Boss Teleport: added entry #18 ("The Lowest Floor", '
+                f'map#{FINAL_BOSS_MAP_ID} pos={FINAL_BOSS_POS} ang={FINAL_BOSS_ANGLE}, '
+                f'unlock flag {FINAL_BOSS_UNLOCK_FLAG}) to {TELEPORT_TABLE_FILE}.'
             )
 
     # 3. Assemble ITCM payload (only if any ITCM-dependent option is enabled)

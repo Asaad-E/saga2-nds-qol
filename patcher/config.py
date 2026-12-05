@@ -24,6 +24,7 @@ class PatchOptions:
     enemy_draw_distance_multiplier: float = 2.0
     minimap_enemy_dot_radius: float = 3.0
     energy_extract_reduction_percent: int = 40
+    final_boss_teleport: bool = True
 
     def __post_init__(self) -> None:
         for name in (
@@ -33,6 +34,7 @@ class PatchOptions:
             'field_b_speed',
             'fast_loading_60fps',
             'fast_menus_and_fades',
+            'final_boss_teleport',
         ):
             val = getattr(self, name)
             if not isinstance(val, bool):

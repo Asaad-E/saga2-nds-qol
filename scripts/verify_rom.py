@@ -58,6 +58,12 @@ from patcher.nitrofs import (
     parse_nftr,
     parse_nitrofs,
 )
+from patcher.teleport_fix import (
+    FINAL_BOSS_MAP_ID,
+    FINAL_BOSS_UNLOCK_FLAG,
+    TELEPORT_TABLE_FILE,
+    verify_teleport_table,
+)
 from patcher.translation_fixes import (
     ARM9_TEXT_PATCHES,
     DCPB_SLOT_FIXES,
@@ -154,6 +160,9 @@ def verify(
         ep_names = expected_energy_files(src, clean_files)
         allowed_names |= ep_names
         required_names |= ep_names
+    if options.final_boss_teleport:
+        allowed_names.add(TELEPORT_TABLE_FILE)
+        required_names.add(TELEPORT_TABLE_FILE)
 
     unexpected = changed_names - allowed_names
     assert not unexpected, f'Unexpected FAT changes: {sorted(unexpected)}'
@@ -297,6 +306,19 @@ def verify(
         f'[OK] Energy Point extraction waits verified across {ep_res["files"]} scripts '
         f'({ep_res["wait_sites"]} wait sites): '
         f'{"-" + str(options.energy_extract_reduction_percent) + "%" if options.energy_extract_enabled else "vanilla (0%)"}.'
+    )
+
+    # 4f. Verify Final Boss Teleport destination (data/field/MA_telep.bin)
+    _, src_tp_off, src_tp_sz = clean_files[TELEPORT_TABLE_FILE]
+    tp_res = verify_teleport_table(
+        src[src_tp_off : src_tp_off + src_tp_sz],
+        read_nfs(TELEPORT_TABLE_FILE),
+        options.final_boss_teleport,
+    )
+    print(
+        f'[OK] Teleport table ({TELEPORT_TABLE_FILE}) verified: '
+        f'{tp_res["count"]} destinations'
+        f'{f" (includes The Lowest Floor -> map#{FINAL_BOSS_MAP_ID}, unlock flag {FINAL_BOSS_UNLOCK_FLAG})" if options.final_boss_teleport else " (vanilla)"}.'
     )
 
     # 5. Read back Tutorial NPC text files and check pixel widths (if enabled)
