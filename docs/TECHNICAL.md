@@ -1,6 +1,6 @@
 # Technical Documentation
 
-This document details the reverse-engineering findings, binary layout, and ARM9 Thumb-1 assembly architecture for the **SaGa 2 (NDS, EN v2.12)** Tutorial Fix & Hold-R Battle 2x Speed mod.
+This document details the reverse-engineering findings, binary layout, and ARM9/OV9/NitroFS patch architecture for the **SaGa 2 (NDS, EN v2.12)** Complete QoL, 60 FPS & Translation Fix mod (verified across a full playthrough on real Nintendo DSi XL hardware).
 
 ---
 
@@ -62,7 +62,7 @@ To avoid modifying `ARM7`, `FNT`, `ICON`, or any of the 6,167 untouched NitroFS 
 ### Why `R` (Battle) and `B` (Field) Were Chosen
 Reverse-engineering the virtual button mapper (`ARM9 @ 0x0206AF9C`, `CInputDevice::Init @ 0x0206B1B8`) and handlers in `OV9_1` / `OV9_2` confirmed:
 - **Battle (`OV9_1`, `scene_id = 3`):** `A` = Confirm, `B` = Cancel / native animation cut (`cut.NCGR`, message `0x2DC860`), `X` = Link/Change, `Y` / `SELECT` = View toggle, `START` = Soft-reset combo only. **`L` and `R` are completely unused in battle.**
-- **Field (`OV9_2`, `scene_id = 2`):** Holding `B` (HW bit 1 = `0x0002` -> virtual bit 3 = `0x0008`) in `CFieldPlayer` (`OV9_2 @ 0x0214663C..0x0214664E`) only sets bit 1 (`0x02`) of `[player + 0x454]` (slow walk), while `just_pressed B` (`0x02146C08`) handles Cancel in dialogues/menus. Patching `OV9_2 @ 0x02146640` (`beq #0x2146650` -> `b #0x2146650`) cleanly removes slow-walk so holding `B` runs at full speed in native 60 FPS (2x).
+- **Field (`OV9_2`, `scene_id = 2`):** Holding `B` (HW bit 1 = `0x0002` -> virtual bit 3 = `0x0008`) in `CFieldPlayer` (`OV9_2 @ 0x0214663C..0x0214664E`) only sets bit 1 (`0x02`) of `[player + 0x454]` (slow walk), while `just_pressed B` (`0x02146C08`) handles Cancel in dialogues/menus. Patching `OV9_2 @ 0x02146640` (`beq #0x2146650` -> `b #0x2146650`) cleanly removes slow-walk so holding `B` keeps the full Run animation while moving at the configured synced speed at 30 FPS.
 
 ### Outer Frame Pacer (`ARM9 @ 0x02000CFC..0x02000D3E`)
 *SaGa 2* is natively a **30 FPS** game (`vblanks_per_frame = 2`, set at `0x02000CFE` via `Clock_SetVBlanksPerFrame(2)`):
@@ -155,3 +155,34 @@ Entry @ offset:
 Entry @ offset:
   u32 unk1, u32 unk2, u32 byte_len, u8[byte_len] shift_jis_bytes
 ```
+
+---
+
+## 6. Minimap Marker Sprite Patches (`data/menu/cel/mark.NCGR`)
+
+`mark.NCGR` stores 8bpp 8x8 tiles starting at offset `0x30` (`RAHC` pixel data) using palette `data/menu/cel/mapicon.NCLR`:
+- **Cell 15 — Eye of Truth enemy dot (`tile 60`, `8×8`, offset `0x0F30`, 64 bytes):** replaced with handcrafted centered pixel-art circles for any radius `0.5..4.0` px in `0.5` px steps (`diameter = 1..8` px; default radius `3` px = `6` px diameter) using existing palette indices `3`, `7`, `8`, `9`.
+- **Cell 6 — Energy Point icon (`tiles 24..27`, `16×16`, offset `0x0630`, 256 bytes, spawned by `OV9_2 @ 0x021552E2` for `field_access.bin` type `4`):** replaced with handcrafted symmetric pixel-art orbs (`7`, `9`, `11`, or `13` px; default `9×9` px = ~31% smaller) anchored at the exact vanilla `(7, 8)` center using existing palette indices `0x03`, `0x05`, `0x0A`, `0x16`, `0x1A`.
+
+---
+
+## 7. Energy Point Extraction Wait-Time Reduction (`30` Field `.scripb` Files)
+
+Every Energy Point in SaGa 2 runs an event handler inside a `DCPB` field script (`30` files, `50` handlers total):
+1. Locks field control via `SYSCALL 0x9B`.
+2. Spawns Energy orb particle effect `0x25D` via `PUSH_INT 0x25D; SYSCALL(1, 0x56)`.
+3. Executes fixed 60 Hz wait durations via `SYSCALL 0x19(ticks)` (`ARM9 @ 0x02036358`) matching one of two exact patterns (`(10, 120, 20, 70, 20, 40, 70, 40, 50, 70, 80, 70)` for standard Energy Points; `(10, 120, 20, 70, 40, 70, 20, 70, 80, 70)` for the 2 spring/spa variants in `w09d01a01` and `w13d01a15`, totaling **592** wait sites).
+4. Unlocks field control via `SYSCALL 0x9A`.
+
+`patcher/energy_fix.py` verifies every handler against those exact patterns before scaling each `SYSCALL 0x19` immediate by `(100 - reduction_percent) / 100` (default `-40%`), leaving all other cutscenes, audio, and RNG recovery rates untouched.
+
+---
+
+## 8. Final Boss Teleport Destination (`data/field/MA_telep.bin`)
+
+- `MA_telep.bin` is a 2,360-byte (`0x938`) NitroFS file whose active `BIN\0` table occupies only the first `380` bytes (`0x17C`, `18` entries × `16` bytes `<HHHhhhHh`).
+- Every caller in `ARM9` (`0x020A53C8..0x020A5D88`, `0x020AC490..0x020AC560`) dynamically queries `GetMATelepCount()` (`ARM9 @ 0x0205075C`) and `GetMATelepEntry()` (`ARM9 @ 0x0205074C`), with zero hardcoded entry counts and dynamic location names fetched from `field_help.bin[map_id]` (`map#388` = `"The Lowest Floor"`).
+- `CheckCanUseTeleport` (`ARM9 @ 0x02032748`) already allows casting Teleport freely from `map#237` (`w10d02a01`) and `map#388` (`w10d02a03`).
+- `patcher/teleport_fix.py` expands the active `BIN\0` block in-place from `18` entries (`0x17C`) to `19` entries (`0x190`, preserving total file size `2,360` bytes), appending entry `#18`:
+  - `map_id = 388` (`w10d02a03`), `pos = (-503, 0, -2800)` (dead-center of the flat corridor `x=-562..-447, y=0, z=-3035..-2690`, 151 units back from the boss door trigger `z=-2951..-2987`), `angle = 180` (facing north toward the door).
+  - `unlock_flag = 1071` — permanent event flag set unconditionally on entering `w10d02a01` (`w10d02a01.scripb @ 0x2E28`: `SYSCALL 0x15(1071, 1)`), never cleared anywhere in the game, and already set on any existing save that has reached The Lowest Floor.

@@ -1,5 +1,5 @@
 {
-  "_comment": "Set any option to true/false and run build.bat or `python -m patcher.build`.",
+  "_comment": "Edit options below (true/false or numeric values) and run build.bat or `python -m patcher.build`.",
   "paths": {
     "input_rom": "../SaGa 2 - Legend of the Relics - Goddess of Destiny (Japan) [T-En by Crimson Nocturnal v2.12] [n].nds",
     "output_rom": "../SaGa 2 - Legend of the Relics - Goddess of Destiny (EN v2.12 + Tutorial Fix + Battle 2x).nds",
@@ -18,5 +18,19 @@
     "minimap_energy_icon_size": 9,
     "energy_extract_reduction_percent": 40,
     "final_boss_teleport": true
+  },
+  "_option_notes": {
+    "tutorial_text_fix": "Fixes Tutorial NPC menu title, help-bar, and dialogue box overflows, typos, and orphan pages.",
+    "translation_bug_fixes": "Applies the full EN v2.12 script, binary, DMST overflow, MSB, battle Thread of Fate popup width, and typo fix pass.",
+    "battle_r_60fps": "Hold R in Battle for native 60 FPS (2.0x speed) with 1x BGM and soft-reset/wireless guards.",
+    "field_b_speed": "Hold B in Field (free-roam only) for synced player + enemy speedup at 30 FPS with collision sub-stepping and exact vanilla lava compensation.",
+    "field_b_speed_percent": "Hold-B Field movement speed boost in percent (1..200; 60 = +60% / 1.602x, 100 = exact 2.0x).",
+    "fast_loading_60fps": "Auto-60 FPS during scene/menu transitions + 640 KB/tick async loading + 320 KB/tick split files + door SE wait skip.",
+    "fast_menus_and_fades": "4x faster screen/blend fades, 1-frame sliding windows, and 1-frame Field <-> Camp fades.",
+    "enemy_draw_distance_multiplier": "Live field enemy draw-distance multiplier (1.0..8.0; 1.0 = vanilla/off; defeated respawn always stays vanilla).",
+    "minimap_enemy_dot_radius": "Eye of Truth minimap enemy dot radius in pixels (0.5..4.0 in 0.5 steps; 4 = vanilla/off, 3 = 3 px radius / 6 px diameter).",
+    "minimap_energy_icon_size": "Minimap Energy Point icon size in pixels (7, 9, 11, or 13; 13 = vanilla/off, 9 = 9x9 px, ~31% smaller).",
+    "energy_extract_reduction_percent": "Percentage reduction for Energy Point extraction wait timers (0..90; 0 = vanilla/off, 40 = 40% shorter wait).",
+    "final_boss_teleport": "Adds 'The Lowest Floor' (corridor facing the Final Boss door, map#388) to the Teleport menu once reached (flag 1071)."
   }
 }
