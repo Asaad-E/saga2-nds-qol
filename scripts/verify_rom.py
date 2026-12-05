@@ -45,8 +45,11 @@ from patcher.config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, l
 from patcher.energy_fix import expected_energy_files, verify_energy_scripts
 from patcher.minimap_fix import (
     ENEMY_DOT_TILE_OFFSET,
+    ENERGY_ICON_BYTE_SIZE,
+    ENERGY_ICON_TILE_OFFSET,
     MINIMAP_MARK_FILE,
     build_enemy_dot_tile,
+    build_energy_icon_tiles,
 )
 from patcher.nitrofs import (
     crc16_nds,
@@ -153,7 +156,7 @@ def verify(
             | {k for k in files if k.endswith('.mst') and k != 'data/msg/tutorial.mst'}
         )
         required_names |= set(DCPB_SLOT_FIXES) | set(MSB_SLOT_FIXES) | set(DNGC_FIXES) | set(DMST_TEXT_FIXES)
-    if options.minimap_enemy_dot_enabled:
+    if options.minimap_mark_patched:
         allowed_names.add(MINIMAP_MARK_FILE)
         required_names.add(MINIMAP_MARK_FILE)
     if options.energy_extract_enabled:
@@ -286,18 +289,25 @@ def verify(
         _, off, sz = files[name]
         return out[off : off + sz]
 
-    # 4d. Verify minimap enemy dot sprite (Cell 15 of data/menu/cel/mark.NCGR)
+    # 4d. Verify minimap marker sprites (Cell 15 enemy dot & Cell 6 Energy Point icon)
     mark_ncgr = read_nfs(MINIMAP_MARK_FILE)
     actual_dot = mark_ncgr[ENEMY_DOT_TILE_OFFSET : ENEMY_DOT_TILE_OFFSET + 64]
     expected_dot = build_enemy_dot_tile(options.minimap_enemy_dot_radius)
     assert actual_dot == expected_dot, (
         f'{MINIMAP_MARK_FILE} Cell 15 mismatch (radius={options.minimap_enemy_dot_radius:g}px)!'
     )
+    actual_energy = mark_ncgr[ENERGY_ICON_TILE_OFFSET : ENERGY_ICON_TILE_OFFSET + ENERGY_ICON_BYTE_SIZE]
+    expected_energy = build_energy_icon_tiles(options.minimap_energy_icon_size)
+    assert actual_energy == expected_energy, (
+        f'{MINIMAP_MARK_FILE} Cell 6 mismatch (size={options.minimap_energy_icon_size}px)!'
+    )
     print(
-        f'[OK] Minimap enemy dot ({MINIMAP_MARK_FILE} Cell 15) verified: '
-        f'radius {options.minimap_enemy_dot_radius:g} px '
+        f'[OK] Minimap icons ({MINIMAP_MARK_FILE}) verified: '
+        f'Cell 15 enemy dot radius {options.minimap_enemy_dot_radius:g} px '
         f'(diameter {options.minimap_enemy_dot_diameter} px)'
-        f'{" (vanilla)" if not options.minimap_enemy_dot_enabled else ""}.'
+        f'{" (vanilla)" if not options.minimap_enemy_dot_enabled else ""}; '
+        f'Cell 6 Energy icon {options.minimap_energy_icon_size}x{options.minimap_energy_icon_size} px'
+        f'{" (vanilla)" if not options.minimap_energy_icon_enabled else ""}.'
     )
 
     # 4e. Verify Energy Point extraction wait-time reduction (30 field scripts, 50 handlers)

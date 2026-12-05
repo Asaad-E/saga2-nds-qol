@@ -31,7 +31,7 @@ from .battle_2x_asm import (
 )
 from .config import DEFAULT_CONFIG_FILENAME, PatchConfig, PatchOptions, load_config
 from .energy_fix import patch_energy_scripts
-from .minimap_fix import MINIMAP_MARK_FILE, patch_minimap_enemy_dot
+from .minimap_fix import MINIMAP_MARK_FILE, patch_minimap_icons
 from .nitrofs import crc16_nds, parse_nftr, parse_nitrofs
 from .teleport_fix import (
     FINAL_BOSS_ANGLE,
@@ -89,6 +89,12 @@ def _format_options_summary(options: PatchOptions) -> str:
             f'(diameter {options.minimap_enemy_dot_diameter} px)'
             if options.minimap_enemy_dot_enabled
             else '  minimap_enemy_dot_rad  : 4 px (diameter 8 px, vanilla/off)'
+        ),
+        (
+            f'  minimap_energy_icon    : {options.minimap_energy_icon_size}x{options.minimap_energy_icon_size} px '
+            f'({round((1 - options.minimap_energy_icon_size / 13) * 100)}% smaller)'
+            if options.minimap_energy_icon_enabled
+            else '  minimap_energy_icon    : 13x13 px (vanilla/off)'
         ),
         (
             f'  energy_extract_reduce  : -{options.energy_extract_reduction_percent}% wait time'
@@ -170,18 +176,25 @@ def patch_rom_bytes(
     elif verbose:
         print('\n[2/4] EN v2.12 translation bug fixes: SKIPPED (disabled in config)')
 
-    # 2b. Configurable minimap enemy marker sprite (Eye of Truth)
-    if options.minimap_enemy_dot_enabled:
-        patched_files[MINIMAP_MARK_FILE] = patch_minimap_enemy_dot(
+    # 2b. Configurable minimap marker sprites (Eye of Truth enemy dot + Energy Point icon)
+    if options.minimap_mark_patched:
+        patched_files[MINIMAP_MARK_FILE] = patch_minimap_icons(
             read_nfs(MINIMAP_MARK_FILE),
-            options.minimap_enemy_dot_radius,
+            enemy_dot_radius=options.minimap_enemy_dot_radius,
+            energy_icon_size=options.minimap_energy_icon_size,
         )
         if verbose:
-            print(
-                f'\n[2b] Minimap enemy dot: patched {MINIMAP_MARK_FILE} Cell 15 '
-                f'(radius 4 px -> {options.minimap_enemy_dot_radius:g} px, '
-                f'diameter {options.minimap_enemy_dot_diameter} px).'
-            )
+            parts = []
+            if options.minimap_enemy_dot_enabled:
+                parts.append(
+                    f'Cell 15 enemy dot (radius 4 px -> {options.minimap_enemy_dot_radius:g} px, '
+                    f'diameter {options.minimap_enemy_dot_diameter} px)'
+                )
+            if options.minimap_energy_icon_enabled:
+                parts.append(
+                    f'Cell 6 Energy icon (13x13 -> {options.minimap_energy_icon_size}x{options.minimap_energy_icon_size} px)'
+                )
+            print(f'\n[2b] Minimap icons: patched {MINIMAP_MARK_FILE} — {"; ".join(parts)}.')
 
     # 2c. Configurable Energy Point extraction wait-time reduction (30 field scripts, 50 handlers)
     if options.energy_extract_enabled:

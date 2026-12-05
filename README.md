@@ -28,6 +28,7 @@ See [docs/TUTORIAL_CHANGES.md](docs/TUTORIAL_CHANGES.md) for the complete breakd
 ### 3. Faster Menus, Fades, Loading Screens, Enemy Draw Distance & Compact Minimap Dot
 Eliminates artificial stalls, improves minimap readability, and extends field enemy visibility without changing gameplay balance:
 - **Configurable Eye of Truth minimap enemy dot radius (`minimap_enemy_dot_radius`, `0.5..4.0` in `0.5` px steps, default `3`):** resizes Cell 15 of `data/menu/cel/mark.NCGR` from its vanilla 4 px radius / 8 px diameter orb (`4` = vanilla/off) to any centered pixel-art radius (`0.5`–`3.5` px, default `3` px radius = `6` px diameter) using the existing palette so dense corridors remain easy to read.
+- **Configurable minimap Energy Point icon size (`minimap_energy_icon_size`, `7`, `9`, `11`, or `13` px, default `9`):** resizes Cell 6 of `data/menu/cel/mark.NCGR` (`field_access` type 4) from its vanilla `13×13` px green star orb (`13` = vanilla/off) to a symmetric pixel-art `9×9` px icon (~31% smaller) at the exact same `(7, 8)` center using the existing palette.
 - **Configurable Energy Point extraction speedup (`energy_extract_reduction_percent`, `0..90`, default `40`):** shortens every `SYSCALL 0x19` wait duration inside all 50 Energy Point extraction handlers (across 30 field `.scripb` files) by the configured percentage (`40` = 40% shorter wait: `10/120/20/40/50/70/80` → `6/72/12/24/30/42/48` ticks) without altering any other cutscenes, audio pitch, or recovery probabilities.
 - **Final Boss Teleport destination (`final_boss_teleport`, default `true`):** appends entry `#18` (**`The Lowest Floor`**) to `data/field/MA_telep.bin`, warping directly outside the Final Boss door (`map#388` `w10d02a03`, `pos=(-503, 0, -2900)`, `angle=0`) right beside the final Energy Point. Unlocks automatically once you reach The Lowest Floor (`flag 1071`, already set on existing saves at the Final Boss) so you can teleport out to towns to re-equip and return straight to the boss without descending Emergency Stairs again.
 - **Ultra-fast Field <-> Camp menu open/close (Approach 3):**
@@ -97,6 +98,7 @@ Every feature can be toggled or tuned in [`patch_config.json`](patch_config.json
 | `fast_menus_and_fades` | `true` | 4x faster screen/blend fades, 1-frame sliding windows & 1-frame Field <-> Camp fades |
 | `enemy_draw_distance_multiplier` | `2.0` | Live enemy draw distance multiplier (`1.0..8.0`; `1.0` = vanilla/off; defeated respawn stays vanilla) |
 | `minimap_enemy_dot_radius` | `3` | Eye of Truth minimap enemy dot radius in pixels (`0.5..4.0` in `0.5` steps; `4` = vanilla/off, `3` = 3 px radius / 6 px diameter) |
+| `minimap_energy_icon_size` | `9` | Minimap Energy Point icon size in pixels (`7`, `9`, `11`, or `13`; `13` = vanilla/off, `9` = `9×9` px, ~31% smaller) |
 | `energy_extract_reduction_percent` | `40` | Percentage reduction for Energy Point extraction wait timers (`0..90`; `0` = vanilla/off, `40` = 40% shorter wait) |
 | `final_boss_teleport` | `true` | Adds `"The Lowest Floor"` (right outside the Final Boss door, `map#388`) to the Teleport menu once reached (`flag 1071`) |
 

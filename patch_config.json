@@ -15,6 +15,7 @@
     "fast_menus_and_fades": true,
     "enemy_draw_distance_multiplier": 2.0,
     "minimap_enemy_dot_radius": 3,
+    "minimap_energy_icon_size": 9,
     "energy_extract_reduction_percent": 40,
     "final_boss_teleport": true
   }

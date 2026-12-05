@@ -23,6 +23,7 @@ class PatchOptions:
     fast_menus_and_fades: bool = True
     enemy_draw_distance_multiplier: float = 2.0
     minimap_enemy_dot_radius: float = 3.0
+    minimap_energy_icon_size: int = 9
     energy_extract_reduction_percent: int = 40
     final_boss_teleport: bool = True
 
@@ -63,6 +64,12 @@ class PatchOptions:
                 f'in 0.5 px steps (4 = vanilla/off), got {rad!r}'
             )
         object.__setattr__(self, 'minimap_enemy_dot_radius', float(rad))
+        esize = self.minimap_energy_icon_size
+        if isinstance(esize, bool) or not isinstance(esize, int) or esize not in (7, 9, 11, 13):
+            raise ValueError(
+                f"Option 'minimap_energy_icon_size' must be 7, 9, 11, or 13 "
+                f'(13 = vanilla/off), got {esize!r}'
+            )
         ep_red = self.energy_extract_reduction_percent
         if isinstance(ep_red, bool) or not isinstance(ep_red, int) or not (0 <= ep_red <= 90):
             raise ValueError(
@@ -81,6 +88,14 @@ class PatchOptions:
     @property
     def minimap_enemy_dot_enabled(self) -> bool:
         return self.minimap_enemy_dot_diameter < 8
+
+    @property
+    def minimap_energy_icon_enabled(self) -> bool:
+        return self.minimap_energy_icon_size < 13
+
+    @property
+    def minimap_mark_patched(self) -> bool:
+        return self.minimap_enemy_dot_enabled or self.minimap_energy_icon_enabled
 
     @property
     def enemy_draw_distance_enabled(self) -> bool:
